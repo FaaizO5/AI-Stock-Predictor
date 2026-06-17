@@ -17,6 +17,21 @@ data:
   local_db: "data/psx_forecasting.db"          # local working DB (gitignored)
   seed_db: "data/seed/psx_seed.db"             # committed Cloud demo snapshot
 
+# Scrape sources (isolated, swappable — NFR-3). URLs are config-driven so a page
+# change only needs an edit here, not in code.
+sources:
+  psx:
+    symbol: "KSE100"
+    historical_url: "https://dps.psx.com.pk/historical"
+    live_url: "https://dps.psx.com.pk/"
+    timeseries_url: "https://dps.psx.com.pk/timeseries/int/KSE100"
+    request_timeout: 15
+  news:
+    business_recorder: "https://www.brecorder.com/business-economy"
+    dawn_business: "https://www.dawn.com/business"
+    request_timeout: 15
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PSX-FYP-Research/1.0"
+
 # Ingest validation guard (FR-13, R-9)
 validation:
   # Plausibility band for the KSE-100 index level. Rows whose close falls outside

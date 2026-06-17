@@ -81,6 +81,108 @@ def recent_close(engine: Engine | None = None) -> float | None:
         ).scalar_one_or_none()
 
 
+# --- live quotes (Layer 3, written by the scheduler) -------------------------
+
+def insert_live_quote(quote: Mapping[str, Any], engine: Engine | None = None) -> None:
+    """Append one live quote row (Layer 3). Written by the background scheduler."""
+    engine = get_ready_engine(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """INSERT INTO live_quotes (ts, value, day_high, day_low, volume, source)
+                   VALUES (:ts, :value, :day_high, :day_low, :volume, :source)"""
+            ),
+            {"ts": quote.get("ts", _utcnow()), "value": quote["value"],
+             "day_high": quote.get("day_high"), "day_low": quote.get("day_low"),
+             "volume": quote.get("volume"), "source": quote.get("source", "")},
+        )
+
+
+def read_latest_live(engine: Engine | None = None) -> dict[str, Any] | None:
+    """Most recent live quote (read-only helper for the dashboard)."""
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT ts, value, day_high, day_low, volume, source FROM live_quotes "
+                 "ORDER BY ts DESC LIMIT 1")
+        ).mappings().first()
+    return dict(row) if row else None
+
+
+# --- news + sentiment (Layer: news) ------------------------------------------
+
+def insert_news(items: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
+    """Insert scraped headlines, ignoring duplicates by URL. Returns inserted count."""
+    engine = get_ready_engine(engine)
+    items = list(items)
+    if not items:
+        return 0
+    ts = _utcnow()
+    payload = [
+        {"date": it.get("date"), "source": it.get("source"),
+         "headline": it.get("headline"), "url": it.get("url"),
+         "fetched_at": it.get("fetched_at", ts)}
+        for it in items
+    ]
+    with engine.begin() as conn:
+        before = conn.execute(text("SELECT COUNT(*) FROM news")).scalar_one()
+        conn.execute(
+            text(
+                """INSERT OR IGNORE INTO news (date, source, headline, url, fetched_at)
+                   VALUES (:date, :source, :headline, :url, :fetched_at)"""
+            ),
+            payload,
+        )
+        after = conn.execute(text("SELECT COUNT(*) FROM news")).scalar_one()
+    return int(after - before)
+
+
+def read_news(engine: Engine | None = None) -> pd.DataFrame:
+    """Read all headlines ordered by date (read-only helper)."""
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        return pd.read_sql(
+            text("SELECT date, source, headline, url, fetched_at FROM news ORDER BY date"),
+            conn,
+        )
+
+
+def upsert_sentiment(rows: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
+    """Upsert daily aggregated sentiment rows keyed by date. Returns affected count."""
+    engine = get_ready_engine(engine)
+    rows = list(rows)
+    if not rows:
+        return 0
+    with engine.begin() as conn:
+        for r in rows:
+            conn.execute(
+                text(
+                    """INSERT INTO sentiment (date, model, mean_score, n_headlines, n_pos, n_neg, n_neu)
+                       VALUES (:date, :model, :mean_score, :n_headlines, :n_pos, :n_neg, :n_neu)
+                       ON CONFLICT(date) DO UPDATE SET
+                         model=excluded.model, mean_score=excluded.mean_score,
+                         n_headlines=excluded.n_headlines, n_pos=excluded.n_pos,
+                         n_neg=excluded.n_neg, n_neu=excluded.n_neu"""
+                ),
+                {"date": r["date"], "model": r.get("model", "vader"),
+                 "mean_score": r.get("mean_score"), "n_headlines": r.get("n_headlines"),
+                 "n_pos": r.get("n_pos"), "n_neg": r.get("n_neg"), "n_neu": r.get("n_neu")},
+            )
+    return len(rows)
+
+
+def read_sentiment(engine: Engine | None = None) -> pd.DataFrame:
+    """Read the daily sentiment series ordered by date (read-only helper)."""
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        return pd.read_sql(
+            text("SELECT date, model, mean_score, n_headlines, n_pos, n_neg, n_neu "
+                 "FROM sentiment ORDER BY date"),
+            conn,
+            parse_dates=["date"],
+        )
+
+
 # --- audit / rejects (FR-13) --------------------------------------------------
 
 def log_ingestion(layer: str, status: str, rows_ok: int, rows_rejected: int,
