@@ -1,0 +1,83 @@
+# Central configuration — single source of truth (see docs/TECHNICAL_PLAN.md §8).
+# Every module reads from here via src/config.py. No magic numbers in code.
+
+project:
+  name: "PSX KSE-100 Forecasting"
+  index_name: "KSE-100"
+
+# Reproducibility (NFR-7)
+seeds:
+  python: 42
+  numpy: 42
+  tensorflow: 42
+
+# Data ingestion
+data:
+  raw_csv: "data/raw/investing_kse100.csv"   # Layer 1 bulk export (committed)
+  local_db: "data/psx_forecasting.db"          # local working DB (gitignored)
+  seed_db: "data/seed/psx_seed.db"             # committed Cloud demo snapshot
+
+# Ingest validation guard (FR-13, R-9)
+validation:
+  # Plausibility band for the KSE-100 index level. Rows whose close falls outside
+  # [min_level, max_level] are rejected. KSE-100 historically ~1,000 (1990s) up to
+  # ~130,000+ (2025). Generous bounds reject corrupt values (e.g. yfinance 0.0000)
+  # without discarding legitimate history.
+  min_level: 500.0
+  max_level: 500000.0
+  # A single-day move larger than this fraction vs the previous valid close is
+  # flagged as implausible (e.g. 0.40 = 40%). Logged + skipped, not stored.
+  max_daily_move: 0.40
+
+# Feature engineering (FR-5, FR-6)
+features:
+  window: 30                # sliding-window lookback N (default 30 trading days)
+  target_col: "close"       # next-day close is the regression target (§7.1)
+  indicators:
+    sma_windows: [10, 20]
+    ema_windows: [12, 26]
+    rsi_period: 14
+    macd: { fast: 12, slow: 26, signal: 9 }
+    bollinger: { period: 20, num_std: 2 }
+    volatility_window: 20
+
+# Chronological split (§7.7) — NO shuffle
+split:
+  train: 0.70
+  val: 0.15
+  test: 0.15
+
+# Signal thresholds (FR-8, §7.1) — percent change vs today's close
+signal:
+  buy_threshold: 0.005      # p > +0.5% -> Buy
+  sell_threshold: -0.005    # p < -0.5% -> Sell
+                            # otherwise Hold
+
+# Backtest (FR-14, §12.2)
+backtest:
+  cost_per_side: 0.0015     # PSX brokerage + taxes per side (~0.15%), tunable
+  risk_free_rate: 0.0       # for Sharpe (annualized externally)
+  trading_days: 252
+
+# Model hyperparameters (§5)
+models:
+  lstm:
+    units: [64, 32]
+    dropout: 0.2
+    dense: 16
+    learning_rate: 0.001
+    batch_size: 32
+    epochs: 200
+    early_stopping_patience: 15
+    reduce_lr_patience: 7
+  timegan:
+    hidden_dim: 24
+    num_layers: 3
+    batch_size: 128
+    learning_rate: 0.001
+    iterations: 10000       # per training phase
+
+# Evaluation targets (§12.1) — honest ranges, used for sanity alarms
+evaluation:
+  dir_acc_leakage_alarm: 0.68   # > this on unseen data signals leakage
+  significance_alpha: 0.05
