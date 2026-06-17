@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Virtual environment
+.venv/
+venv/
+env/
+
+# Environment / secrets
+.env
+
+# Data artifacts (keep raw bulk CSV + seed DB, ignore working DB + processed cache)
+data/processed/
+data/*.db
+!data/seed/*.db
+
+# Model artifacts (large binaries trained on Colab; keep registry + metadata)
+models/**/*.h5
+models/**/*.keras
+models/**/saved_model/
+models/**/*.weights.*
+models/**/*.pkl
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
