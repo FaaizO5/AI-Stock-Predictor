@@ -4,6 +4,9 @@ This is the single data-access layer. The Streamlit dashboard uses ONLY the
 ``read_*`` helpers here (never the writers) so the rerun model can never trigger
 a scrape or write (plan §4, R-8). Writers are used by the ingestion pipeline and
 the background scheduler.
+
+Every market table is keyed by ``symbol`` (multi-stock). Helpers default ``symbol``
+to the configured index symbol so index-only call sites keep working.
 """
 from __future__ import annotations
 
@@ -13,12 +16,17 @@ from typing import Any, Iterable, Mapping
 import pandas as pd
 from sqlalchemy import Engine, text
 
+from src.config import index_symbol, universe_symbols
 from src.db.connection import get_engine
 from src.db.schema import init_db
 
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _sym(symbol: str | None) -> str:
+    return symbol or index_symbol()
 
 
 def get_ready_engine(engine: Engine | None = None) -> Engine:
@@ -28,25 +36,71 @@ def get_ready_engine(engine: Engine | None = None) -> Engine:
     return engine
 
 
-# --- prices (Layer 1/2) -------------------------------------------------------
+# --- symbols (universe) -------------------------------------------------------
 
-def insert_prices(rows: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
-    """Insert validated price rows. Skips rows whose date already exists.
-
-    Returns the number of rows actually inserted.
-    """
+def upsert_symbols(rows: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
+    """Upsert universe rows: {symbol, name, is_index, active}."""
     engine = get_ready_engine(engine)
     rows = list(rows)
     if not rows:
         return 0
-    stmt = text(
-        """
-        INSERT OR IGNORE INTO prices (date, open, high, low, close, volume, source, ingested_at)
-        VALUES (:date, :open, :high, :low, :close, :volume, :source, :ingested_at)
-        """
-    )
+    with engine.begin() as conn:
+        for r in rows:
+            conn.execute(
+                text(
+                    """INSERT INTO symbols (symbol, name, is_index, active)
+                       VALUES (:symbol, :name, :is_index, :active)
+                       ON CONFLICT(symbol) DO UPDATE SET
+                         name=excluded.name, is_index=excluded.is_index, active=excluded.active"""
+                ),
+                {"symbol": r["symbol"], "name": r.get("name", r["symbol"]),
+                 "is_index": int(r.get("is_index", 0)), "active": int(r.get("active", 1))},
+            )
+    return len(rows)
+
+
+def seed_symbols_from_config(engine: Engine | None = None) -> int:
+    """Seed the symbols table from config.yaml's universe (idempotent)."""
+    return upsert_symbols(universe_symbols(include_index=True), engine=engine)
+
+
+def read_symbols(active_only: bool = True, include_index: bool = True,
+                 engine: Engine | None = None) -> pd.DataFrame:
+    engine = get_ready_engine(engine)
+    clauses = []
+    if active_only:
+        clauses.append("active = 1")
+    if not include_index:
+        clauses.append("is_index = 0")
+    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+    with engine.connect() as conn:
+        return pd.read_sql(
+            text(f"SELECT symbol, name, is_index, active FROM symbols{where} "
+                 "ORDER BY is_index DESC, symbol"),
+            conn,
+        )
+
+
+# --- prices (Layer 1/2) -------------------------------------------------------
+
+def insert_prices(rows: Iterable[Mapping[str, Any]], symbol: str | None = None,
+                  engine: Engine | None = None) -> int:
+    """Insert validated price rows for ``symbol`` (or each row's own 'symbol').
+    Skips rows whose (symbol, date) already exists. Returns inserted count."""
+    engine = get_ready_engine(engine)
+    rows = list(rows)
+    if not rows:
+        return 0
+    default = _sym(symbol)
     ts = _utcnow()
-    payload = [{**r, "ingested_at": r.get("ingested_at", ts)} for r in rows]
+    payload = [{"symbol": r.get("symbol", default), "date": r["date"],
+                "open": r.get("open"), "high": r.get("high"), "low": r.get("low"),
+                "close": r["close"], "volume": r.get("volume"), "source": r.get("source"),
+                "ingested_at": r.get("ingested_at", ts)} for r in rows]
+    stmt = text(
+        """INSERT OR IGNORE INTO prices (symbol, date, open, high, low, close, volume, source, ingested_at)
+           VALUES (:symbol, :date, :open, :high, :low, :close, :volume, :source, :ingested_at)"""
+    )
     with engine.begin() as conn:
         before = conn.execute(text("SELECT COUNT(*) FROM prices")).scalar_one()
         conn.execute(stmt, payload)
@@ -54,62 +108,65 @@ def insert_prices(rows: Iterable[Mapping[str, Any]], engine: Engine | None = Non
     return int(after - before)
 
 
-def read_prices(engine: Engine | None = None) -> pd.DataFrame:
-    """Read the full price history ordered by date (read-only helper)."""
+def read_prices(symbol: str | None = None, engine: Engine | None = None) -> pd.DataFrame:
+    """Read one symbol's price history ordered by date (read-only helper)."""
     engine = get_ready_engine(engine)
     with engine.connect() as conn:
         return pd.read_sql(
-            text("SELECT date, open, high, low, close, volume, source FROM prices ORDER BY date"),
-            conn,
-            parse_dates=["date"],
+            text("SELECT date, open, high, low, close, volume, source FROM prices "
+                 "WHERE symbol = :s ORDER BY date"),
+            conn, params={"s": _sym(symbol)}, parse_dates=["date"],
         )
 
 
-def latest_price_date(engine: Engine | None = None) -> str | None:
-    """Return the most recent date in ``prices`` (ISO string) or None if empty."""
+def latest_price_date(symbol: str | None = None, engine: Engine | None = None) -> str | None:
     engine = get_ready_engine(engine)
     with engine.connect() as conn:
-        return conn.execute(text("SELECT MAX(date) FROM prices")).scalar_one_or_none()
+        return conn.execute(text("SELECT MAX(date) FROM prices WHERE symbol = :s"),
+                            {"s": _sym(symbol)}).scalar_one_or_none()
 
 
-def recent_close(engine: Engine | None = None) -> float | None:
-    """Most recent stored close — used as the plausibility reference (FR-13)."""
+def recent_close(symbol: str | None = None, engine: Engine | None = None) -> float | None:
+    """Most recent stored close for a symbol — plausibility reference (FR-13)."""
     engine = get_ready_engine(engine)
     with engine.connect() as conn:
         return conn.execute(
-            text("SELECT close FROM prices ORDER BY date DESC LIMIT 1")
+            text("SELECT close FROM prices WHERE symbol = :s ORDER BY date DESC LIMIT 1"),
+            {"s": _sym(symbol)},
         ).scalar_one_or_none()
 
 
 # --- live quotes (Layer 3, written by the scheduler) -------------------------
 
 def insert_live_quote(quote: Mapping[str, Any], engine: Engine | None = None) -> None:
-    """Append one live quote row (Layer 3). Written by the background scheduler."""
+    """Append one live quote row (Layer 3). ``quote`` must include 'symbol'."""
     engine = get_ready_engine(engine)
     with engine.begin() as conn:
         conn.execute(
             text(
-                """INSERT INTO live_quotes (ts, value, day_high, day_low, volume, source)
-                   VALUES (:ts, :value, :day_high, :day_low, :volume, :source)"""
+                """INSERT INTO live_quotes (symbol, ts, value, day_high, day_low, volume, source)
+                   VALUES (:symbol, :ts, :value, :day_high, :day_low, :volume, :source)"""
             ),
-            {"ts": quote.get("ts", _utcnow()), "value": quote["value"],
-             "day_high": quote.get("day_high"), "day_low": quote.get("day_low"),
-             "volume": quote.get("volume"), "source": quote.get("source", "")},
+            {"symbol": _sym(quote.get("symbol")), "ts": quote.get("ts", _utcnow()),
+             "value": quote["value"], "day_high": quote.get("day_high"),
+             "day_low": quote.get("day_low"), "volume": quote.get("volume"),
+             "source": quote.get("source", "")},
         )
 
 
-def read_latest_live(engine: Engine | None = None) -> dict[str, Any] | None:
-    """Most recent live quote (read-only helper for the dashboard)."""
+def read_latest_live(symbol: str | None = None, engine: Engine | None = None) -> dict[str, Any] | None:
+    """Most recent live quote for a symbol (read-only helper for the dashboard)."""
     engine = get_ready_engine(engine)
     with engine.connect() as conn:
         row = conn.execute(
-            text("SELECT ts, value, day_high, day_low, volume, source FROM live_quotes "
-                 "ORDER BY ts DESC LIMIT 1")
+            text("SELECT symbol, ts, value, day_high, day_low, volume, source FROM live_quotes "
+                 "WHERE symbol = :s ORDER BY ts DESC LIMIT 1"),
+            {"s": _sym(symbol)},
         ).mappings().first()
     return dict(row) if row else None
 
 
-# --- news + sentiment (Layer: news) ------------------------------------------
+# --- news + sentiment (market-level for v1) ----------------------------------
 
 def insert_news(items: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
     """Insert scraped headlines, ignoring duplicates by URL. Returns inserted count."""
@@ -138,7 +195,6 @@ def insert_news(items: Iterable[Mapping[str, Any]], engine: Engine | None = None
 
 
 def read_news(engine: Engine | None = None) -> pd.DataFrame:
-    """Read all headlines ordered by date (read-only helper)."""
     engine = get_ready_engine(engine)
     with engine.connect() as conn:
         return pd.read_sql(
@@ -172,22 +228,20 @@ def upsert_sentiment(rows: Iterable[Mapping[str, Any]], engine: Engine | None = 
 
 
 def read_sentiment(engine: Engine | None = None) -> pd.DataFrame:
-    """Read the daily sentiment series ordered by date (read-only helper)."""
     engine = get_ready_engine(engine)
     with engine.connect() as conn:
         return pd.read_sql(
             text("SELECT date, model, mean_score, n_headlines, n_pos, n_neg, n_neu "
                  "FROM sentiment ORDER BY date"),
-            conn,
-            parse_dates=["date"],
+            conn, parse_dates=["date"],
         )
 
 
 # --- model metrics + predictions ---------------------------------------------
 
 def insert_model_metrics(records: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
-    """Insert evaluation metric rows. Each record: model_name, model_version, split,
-    regime, rmse, mae, mape, dir_acc, p_value."""
+    """Insert evaluation metric rows. Each record: symbol, model_name, model_version,
+    split, regime, rmse, mae, mape, dir_acc, p_value."""
     engine = get_ready_engine(engine)
     records = list(records)
     if not records:
@@ -197,31 +251,33 @@ def insert_model_metrics(records: Iterable[Mapping[str, Any]], engine: Engine | 
         conn.execute(
             text(
                 """INSERT INTO model_metrics
-                   (model_name, model_version, split, regime, rmse, mae, mape, dir_acc, p_value, created_at)
-                   VALUES (:model_name, :model_version, :split, :regime, :rmse, :mae, :mape, :dir_acc, :p_value, :created_at)"""
+                   (symbol, model_name, model_version, split, regime, rmse, mae, mape, dir_acc, p_value, created_at)
+                   VALUES (:symbol, :model_name, :model_version, :split, :regime, :rmse, :mae, :mape, :dir_acc, :p_value, :created_at)"""
             ),
-            [{"model_name": r.get("model_name"), "model_version": r.get("model_version"),
-              "split": r.get("split"), "regime": r.get("regime"),
-              "rmse": r.get("rmse"), "mae": r.get("mae"), "mape": r.get("mape"),
-              "dir_acc": r.get("dir_acc"), "p_value": r.get("p_value"), "created_at": ts}
-             for r in records],
+            [{"symbol": _sym(r.get("symbol")), "model_name": r.get("model_name"),
+              "model_version": r.get("model_version"), "split": r.get("split"),
+              "regime": r.get("regime"), "rmse": r.get("rmse"), "mae": r.get("mae"),
+              "mape": r.get("mape"), "dir_acc": r.get("dir_acc"), "p_value": r.get("p_value"),
+              "created_at": ts} for r in records],
         )
     return len(records)
 
 
-def read_model_metrics(engine: Engine | None = None) -> pd.DataFrame:
-    """Read all logged model metrics (read-only helper for the dashboard)."""
+def read_model_metrics(symbol: str | None = None, engine: Engine | None = None) -> pd.DataFrame:
+    """Read logged model metrics, optionally filtered to one symbol."""
     engine = get_ready_engine(engine)
+    where = " WHERE symbol = :s" if symbol else ""
+    params = {"s": symbol} if symbol else {}
     with engine.connect() as conn:
         return pd.read_sql(
-            text("SELECT model_name, model_version, split, regime, rmse, mae, mape, "
-                 "dir_acc, p_value, created_at FROM model_metrics ORDER BY created_at"),
-            conn,
+            text("SELECT symbol, model_name, model_version, split, regime, rmse, mae, mape, "
+                 f"dir_acc, p_value, created_at FROM model_metrics{where} ORDER BY created_at"),
+            conn, params=params,
         )
 
 
 def insert_predictions(records: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
-    """Insert/replace logged predictions (FR-12). Keyed by (target_date, model_version)."""
+    """Insert/replace logged predictions (FR-12). Keyed by (symbol, target_date, model_version)."""
     engine = get_ready_engine(engine)
     records = list(records)
     if not records:
@@ -231,19 +287,33 @@ def insert_predictions(records: Iterable[Mapping[str, Any]], engine: Engine | No
         conn.execute(
             text(
                 """INSERT OR REPLACE INTO predictions
-                   (predicted_at, target_date, model_name, model_version,
+                   (symbol, predicted_at, target_date, model_name, model_version,
                     predicted_close, predicted_pct, signal, actual_close, abs_error, correct_direction)
-                   VALUES (:predicted_at, :target_date, :model_name, :model_version,
+                   VALUES (:symbol, :predicted_at, :target_date, :model_name, :model_version,
                            :predicted_close, :predicted_pct, :signal, :actual_close, :abs_error, :correct_direction)"""
             ),
-            [{"predicted_at": r.get("predicted_at", ts), "target_date": r.get("target_date"),
-              "model_name": r.get("model_name"), "model_version": r.get("model_version"),
-              "predicted_close": r.get("predicted_close"), "predicted_pct": r.get("predicted_pct"),
-              "signal": r.get("signal"), "actual_close": r.get("actual_close"),
-              "abs_error": r.get("abs_error"), "correct_direction": r.get("correct_direction")}
-             for r in records],
+            [{"symbol": _sym(r.get("symbol")), "predicted_at": r.get("predicted_at", ts),
+              "target_date": r.get("target_date"), "model_name": r.get("model_name"),
+              "model_version": r.get("model_version"), "predicted_close": r.get("predicted_close"),
+              "predicted_pct": r.get("predicted_pct"), "signal": r.get("signal"),
+              "actual_close": r.get("actual_close"), "abs_error": r.get("abs_error"),
+              "correct_direction": r.get("correct_direction")} for r in records],
         )
     return len(records)
+
+
+def read_predictions(symbol: str | None = None, engine: Engine | None = None) -> pd.DataFrame:
+    """Read logged predictions, optionally filtered to one symbol (read-only)."""
+    engine = get_ready_engine(engine)
+    where = " WHERE symbol = :s" if symbol else ""
+    params = {"s": symbol} if symbol else {}
+    with engine.connect() as conn:
+        return pd.read_sql(
+            text("SELECT symbol, predicted_at, target_date, model_name, model_version, "
+                 "predicted_close, predicted_pct, signal, actual_close, abs_error, "
+                 f"correct_direction FROM predictions{where} ORDER BY target_date"),
+            conn, params=params,
+        )
 
 
 def insert_backtest(record: Mapping[str, Any], engine: Engine | None = None) -> None:
@@ -253,31 +323,58 @@ def insert_backtest(record: Mapping[str, Any], engine: Engine | None = None) -> 
         conn.execute(
             text(
                 """INSERT INTO backtests
-                   (model_version, period_start, period_end, strategy_return, buyhold_return,
+                   (symbol, model_version, period_start, period_end, strategy_return, buyhold_return,
                     sharpe, max_drawdown, cost_per_side, created_at)
-                   VALUES (:model_version, :period_start, :period_end, :strategy_return,
+                   VALUES (:symbol, :model_version, :period_start, :period_end, :strategy_return,
                            :buyhold_return, :sharpe, :max_drawdown, :cost_per_side, :created_at)"""
             ),
-            {"model_version": record.get("model_version"),
+            {"symbol": _sym(record.get("symbol")), "model_version": record.get("model_version"),
              "period_start": record.get("period_start"), "period_end": record.get("period_end"),
              "strategy_return": record.get("strategy_return"),
              "buyhold_return": record.get("buyhold_return"),
              "sharpe": record.get("sharpe"), "max_drawdown": record.get("max_drawdown"),
-             "cost_per_side": record.get("cost_per_side"),
-             "created_at": _utcnow()},
+             "cost_per_side": record.get("cost_per_side"), "created_at": _utcnow()},
         )
 
 
-def read_predictions(engine: Engine | None = None) -> pd.DataFrame:
-    """Read logged predictions ordered by target date (read-only helper)."""
+def read_backtests(symbol: str | None = None, engine: Engine | None = None) -> pd.DataFrame:
     engine = get_ready_engine(engine)
+    where = " WHERE symbol = :s" if symbol else ""
+    params = {"s": symbol} if symbol else {}
     with engine.connect() as conn:
         return pd.read_sql(
-            text("SELECT predicted_at, target_date, model_name, model_version, "
-                 "predicted_close, predicted_pct, signal, actual_close, abs_error, "
-                 "correct_direction FROM predictions ORDER BY target_date"),
-            conn,
+            text(f"SELECT * FROM backtests{where} ORDER BY created_at DESC"),
+            conn, params=params,
         )
+
+
+def read_market_overview(engine: Engine | None = None) -> pd.DataFrame:
+    """One row per active symbol: latest close + latest forecast (the Binance-style
+    market list). Combines the most recent price with the pending (actual NULL)
+    forecast prediction for each symbol."""
+    engine = get_ready_engine(engine)
+    syms = read_symbols(active_only=True, include_index=True, engine=engine)
+    rows = []
+    with engine.connect() as conn:
+        for _, s in syms.iterrows():
+            sym = s["symbol"]
+            last = conn.execute(
+                text("SELECT date, close FROM prices WHERE symbol=:s ORDER BY date DESC LIMIT 1"),
+                {"s": sym}).mappings().first()
+            fc = conn.execute(
+                text("SELECT predicted_close, predicted_pct, signal, model_name FROM predictions "
+                     "WHERE symbol=:s AND actual_close IS NULL ORDER BY target_date DESC LIMIT 1"),
+                {"s": sym}).mappings().first()
+            rows.append({
+                "symbol": sym, "name": s["name"], "is_index": int(s["is_index"]),
+                "last_close": last["close"] if last else None,
+                "last_date": last["date"] if last else None,
+                "predicted_close": fc["predicted_close"] if fc else None,
+                "predicted_pct": fc["predicted_pct"] if fc else None,
+                "signal": fc["signal"] if fc else None,
+                "model": fc["model_name"] if fc else None,
+            })
+    return pd.DataFrame(rows)
 
 
 # --- audit / rejects (FR-13) --------------------------------------------------
@@ -319,10 +416,8 @@ def log_rejects(layer: str, rejects: Iterable[Mapping[str, Any]],
 
 def count_rows(table: str, engine: Engine | None = None) -> int:
     """Row count for a table (used by tests and pipeline summaries)."""
-    if table not in {  # guard against injection; table is internal-only anyway
-        "prices", "live_quotes", "news", "sentiment", "predictions",
-        "model_metrics", "backtests", "users", "ingestion_log", "validation_rejects",
-    }:
+    from src.db.schema import TABLE_NAMES
+    if table not in TABLE_NAMES:
         raise ValueError(f"Unknown table: {table}")
     engine = get_ready_engine(engine)
     with engine.connect() as conn:

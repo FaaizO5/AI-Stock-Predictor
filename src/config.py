@@ -50,6 +50,32 @@ def resolve_path(relative: str) -> Path:
     return p if p.is_absolute() else project_root() / p
 
 
+# --- Universe (multi-stock) ---------------------------------------------------
+
+def index_symbol() -> str:
+    return CONFIG.get("universe", {}).get("index_symbol", "KSE100")
+
+
+def universe_symbols(include_index: bool = True) -> list[dict[str, Any]]:
+    """Return the tradable universe as ``[{symbol, name, is_index}]``.
+
+    The index is listed first (when included) so it anchors the market overview.
+    """
+    uni = CONFIG.get("universe", {})
+    rows: list[dict[str, Any]] = []
+    if include_index:
+        rows.append({"symbol": index_symbol(), "name": CONFIG["project"]["index_name"],
+                     "is_index": 1})
+    for item in uni.get("pilot", []):
+        rows.append({"symbol": item["symbol"], "name": item.get("name", item["symbol"]),
+                     "is_index": 0})
+    return rows
+
+
+def symbol_list(include_index: bool = True) -> list[str]:
+    return [r["symbol"] for r in universe_symbols(include_index=include_index)]
+
+
 # --- Environment / deployment -------------------------------------------------
 
 def app_env() -> str:

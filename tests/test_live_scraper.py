@@ -41,15 +41,15 @@ def test_poll_once_stores_quote(tmp_path, monkeypatch):
                                          "day_low": 120000.0, "volume": 5,
                                          "ts": "2026-06-12T10:00:00+00:00",
                                          "source": "test"})
-    summary = poll_once(engine=engine)
-    assert summary == {"fetched": 1, "stored": 1}
+    summary = poll_once("TEST", engine=engine)
+    assert summary == {"symbol": "TEST", "fetched": 1, "stored": 1}
     assert count_rows("live_quotes", engine) == 1
-    assert read_latest_live(engine)["value"] == 121234.0
+    assert read_latest_live("TEST", engine)["value"] == 121234.0
 
 
 def test_poll_once_graceful_on_failure(tmp_path, monkeypatch):
     engine = _temp_engine(tmp_path)
     monkeypatch.setattr(live_scraper, "fetch_live", lambda *a, **k: None)
-    summary = poll_once(engine=engine)   # must not raise
-    assert summary == {"fetched": 0, "stored": 0}
+    summary = poll_once("TEST", engine=engine)   # must not raise
+    assert summary == {"symbol": "TEST", "fetched": 0, "stored": 0}
     assert count_rows("live_quotes", engine) == 0

@@ -1,91 +1,104 @@
-"""Generate a PLACEHOLDER Investing.com-format KSE-100 history CSV.
+"""Generate PLACEHOLDER Investing.com-format CSVs — one per symbol.
 
-This is synthetic data so the pipeline can be built and tested end-to-end before
-the real one-time export is available. Replace ``data/raw/investing_kse100.csv``
-with the genuine Investing.com export (Karachi 100 -> Historical Data -> max
-range -> Download Data) for real results.
+Synthetic data so the multi-stock pipeline runs end-to-end before real PSX
+DataPortal scraping is wired. Writes ``data/raw/<SYMBOL>.csv`` for the index plus
+every pilot stock in ``config.yaml``'s universe. Replace each file with the real
+per-company export for genuine results.
 
-The daily returns are NOT an i.i.d. random walk (which would be unbeatable by any
-model, leaving directional accuracy pinned at 50%). Instead they follow a mild
-AR(1) momentum process so the series contains *some* learnable structure — enough
-for ARIMA/LSTM to beat the naive baseline in the honest 55-62% range, validating
-that the modelling pipeline actually works. This structure is a property of the
-SYNTHETIC fixture only; on real KSE-100 data the models discover the market's own
-(weaker, noisier) structure.
+Each series uses a mild AR(1) momentum process (so models can beat the naive
+baseline; a pure random walk is unbeatable by design) with per-symbol level,
+drift, volatility and momentum so the stocks look distinct. This structure is a
+property of the synthetic fixture only.
 
-Output format matches the Investing.com export exactly:
-    "Date","Price","Open","High","Low","Vol.","Change %"
-- newest row first (descending date)
-- prices with thousands separators ("172,400.50")
-- volume with magnitude suffix ("125.50M")
-- dates as MM/DD/YYYY
+Format matches the Investing.com export exactly:
+    "Date","Price","Open","High","Low","Vol.","Change %"  (newest row first)
 """
 from __future__ import annotations
 
 import csv
+import sys
 from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 
-OUT = Path(__file__).resolve().parent.parent / "data" / "raw" / "investing_kse100.csv"
+# Allow running directly (`python scripts/generate_sample_data.py`) by putting the
+# project root on sys.path before importing the src package.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.config import universe_symbols  # noqa: E402
+
+RAW_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
 START = date(2015, 1, 1)
 END = date(2026, 6, 12)
-SEED = 42
 
 
 def _is_weekday(d: date) -> bool:
-    return d.weekday() < 5  # Mon-Fri (PSX trades weekdays only)
+    return d.weekday() < 5  # PSX trades weekdays only
 
 
-def generate() -> list[dict]:
-    rng = np.random.default_rng(SEED)
+def _params_for(symbol: str, is_index: bool) -> dict:
+    """Deterministic per-symbol parameters derived from the ticker."""
+    seed = abs(hash(symbol)) % (2**32)
+    rng = np.random.default_rng(seed)
+    if is_index:
+        level = 40000.0
+    else:
+        level = float(rng.uniform(40, 600))     # per-share price in PKR
+    return {
+        "seed": seed,
+        "level": level,
+        "drift": float(rng.uniform(0.0002, 0.0008)),
+        "vol": float(rng.uniform(0.007, 0.014)),
+        "phi": float(rng.uniform(0.20, 0.40)),   # AR(1) momentum
+        "vol_scale": level * float(rng.uniform(2e3, 2e4)),
+    }
+
+
+def generate_one(symbol: str, is_index: bool) -> list[dict]:
+    p = _params_for(symbol, is_index)
+    rng = np.random.default_rng(p["seed"])
     rows: list[dict] = []
-    level = 32000.0          # approx KSE-100 in early 2015
-    drift = 0.0005           # mild upward daily drift
-    vol = 0.008              # innovation volatility
-    phi = 0.32               # AR(1) momentum on returns -> learnable structure
-
-    d = START
-    prev_close = level
+    prev_close = p["level"]
     prev_ret = 0.0
+    d = START
     while d <= END:
         if _is_weekday(d):
-            # AR(1) return process: today's return partly persists tomorrow.
-            eps = rng.normal(0.0, vol)
-            ret = drift + phi * (prev_ret - drift) + eps
+            eps = rng.normal(0.0, p["vol"])
+            ret = p["drift"] + p["phi"] * (prev_ret - p["drift"]) + eps
             prev_ret = ret
-            close = max(prev_close * (1.0 + ret), 1000.0)
-            open_ = prev_close * (1.0 + rng.normal(0, vol * 0.3))
-            high = max(open_, close) * (1.0 + abs(rng.normal(0, vol * 0.4)))
-            low = min(open_, close) * (1.0 - abs(rng.normal(0, vol * 0.4)))
-            volume = abs(rng.normal(150e6, 40e6))
+            close = max(prev_close * (1.0 + ret), 1.0)
+            open_ = prev_close * (1.0 + rng.normal(0, p["vol"] * 0.3))
+            high = max(open_, close) * (1.0 + abs(rng.normal(0, p["vol"] * 0.4)))
+            low = min(open_, close) * (1.0 - abs(rng.normal(0, p["vol"] * 0.4)))
+            volume = abs(rng.normal(p["vol_scale"], p["vol_scale"] * 0.3))
             change = (close / prev_close - 1.0) * 100.0
             rows.append({
                 "Date": d.strftime("%m/%d/%Y"),
-                "Price": f"{close:,.2f}",
-                "Open": f"{open_:,.2f}",
-                "High": f"{high:,.2f}",
-                "Low": f"{low:,.2f}",
-                "Vol.": f"{volume / 1e6:.2f}M",
-                "Change %": f"{change:.2f}%",
+                "Price": f"{close:,.2f}", "Open": f"{open_:,.2f}",
+                "High": f"{high:,.2f}", "Low": f"{low:,.2f}",
+                "Vol.": f"{volume / 1e6:.2f}M", "Change %": f"{change:.2f}%",
             })
             prev_close = close
         d += timedelta(days=1)
-
-    rows.reverse()  # newest first, like Investing.com
+    rows.reverse()  # newest first
     return rows
 
 
 def main() -> None:
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    rows = generate()
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
     fieldnames = ["Date", "Price", "Open", "High", "Low", "Vol.", "Change %"]
-    with OUT.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(rows)
-    print(f"Wrote {len(rows)} synthetic rows to {OUT}")
+    total = 0
+    for s in universe_symbols(include_index=True):
+        rows = generate_one(s["symbol"], bool(s["is_index"]))
+        out = RAW_DIR / f"{s['symbol']}.csv"
+        with out.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+        total += len(rows)
+        print(f"  {s['symbol']:<7} {len(rows)} rows -> {out.name}")
+    print(f"Wrote {total} synthetic rows across the universe to {RAW_DIR}")
 
 
 if __name__ == "__main__":

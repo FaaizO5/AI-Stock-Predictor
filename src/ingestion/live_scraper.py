@@ -52,10 +52,12 @@ def parse_timeseries_json(payload: str) -> dict | None:
     }
 
 
-def fetch_live(session: requests.Session | None = None) -> dict | None:
-    """Fetch the current KSE-100 quote. Returns a quote dict or None (logged)."""
+def fetch_live(symbol: str, session: requests.Session | None = None) -> dict | None:
+    """Fetch the current quote for ``symbol``. Returns a quote dict or None (logged)."""
     cfg = _psx_cfg()
-    url = cfg.get("timeseries_url", "https://dps.psx.com.pk/timeseries/int/KSE100")
+    base = cfg.get("timeseries_url", "https://dps.psx.com.pk/timeseries/int/KSE100")
+    # The timeseries endpoint is per-ticker; swap the trailing symbol segment.
+    url = base.rsplit("/", 1)[0] + f"/{symbol}"
     timeout = cfg.get("request_timeout", 15)
     ua = CONFIG.get("sources", {}).get("user_agent", "PSX-FYP-Research/1.0")
     sess = session or requests.Session()
@@ -64,21 +66,30 @@ def fetch_live(session: requests.Session | None = None) -> dict | None:
         resp.raise_for_status()
         quote = parse_timeseries_json(resp.text)
         if quote is None:
-            log_ingestion(LAYER, "error", 0, 0, message=f"no live data parsed from {url}")
+            log_ingestion(f"{LAYER}:{symbol}", "error", 0, 0, message=f"no live data from {url}")
             return None
         quote["ts"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         quote["source"] = "psx_dataportal"
+        quote["symbol"] = symbol
         return quote
     except Exception as exc:  # noqa: BLE001 - graceful degradation (NFR-2)
-        log_ingestion(LAYER, "error", 0, 0, message=f"live fetch failed: {exc}")
+        log_ingestion(f"{LAYER}:{symbol}", "error", 0, 0, message=f"live fetch failed: {exc}")
         return None
 
 
-def poll_once(engine=None) -> dict:
-    """Fetch one live quote and store it. Returns ``{fetched, stored}``."""
-    quote = fetch_live()
+def poll_once(symbol: str, engine=None) -> dict:
+    """Fetch one live quote for ``symbol`` and store it. Returns ``{symbol, fetched, stored}``."""
+    quote = fetch_live(symbol)
     if quote is None or quote.get("value", 0) <= 0:
-        return {"fetched": 0, "stored": 0}
+        return {"symbol": symbol, "fetched": 0, "stored": 0}
+    quote = {**quote, "symbol": symbol}   # ensure symbol is stamped
     insert_live_quote(quote, engine=engine)
-    log_ingestion(LAYER, "ok", 1, 0, message=f"value={quote['value']}", engine=engine)
-    return {"fetched": 1, "stored": 1}
+    log_ingestion(f"{LAYER}:{symbol}", "ok", 1, 0, message=f"value={quote['value']}", engine=engine)
+    return {"symbol": symbol, "fetched": 1, "stored": 1}
+
+
+def poll_all(engine=None) -> list[dict]:
+    """Poll a live quote for every active universe symbol."""
+    from src.config import universe_symbols
+    return [poll_once(s["symbol"], engine=engine)
+            for s in universe_symbols(include_index=True)]

@@ -2,8 +2,28 @@
 # Every module reads from here via src/config.py. No magic numbers in code.
 
 project:
-  name: "PSX KSE-100 Forecasting"
+  name: "PSX Stock Forecasting"
   index_name: "KSE-100"
+
+# Tradable universe (multi-stock). The index is kept as a market-overview symbol;
+# the pilot is a set of liquid large caps. Scale `pilot` toward the full KSE-100
+# constituents once the pipeline is proven. names map ticker -> display name.
+universe:
+  index_symbol: "KSE100"
+  pilot:
+    - { symbol: "OGDC",  name: "Oil & Gas Development Co" }
+    - { symbol: "HBL",   name: "Habib Bank" }
+    - { symbol: "LUCK",  name: "Lucky Cement" }
+    - { symbol: "ENGRO", name: "Engro Corporation" }
+    - { symbol: "PSO",   name: "Pakistan State Oil" }
+    - { symbol: "MCB",   name: "MCB Bank" }
+    - { symbol: "UBL",   name: "United Bank" }
+    - { symbol: "FFC",   name: "Fauji Fertilizer" }
+    - { symbol: "PPL",   name: "Pakistan Petroleum" }
+    - { symbol: "MARI",  name: "Mari Petroleum" }
+    - { symbol: "MEBL",  name: "Meezan Bank" }
+    - { symbol: "HUBC",  name: "Hub Power" }
+  min_rows: 200          # skip symbols with fewer usable rows than this
 
 # Reproducibility (NFR-7)
 seeds:
@@ -34,11 +54,12 @@ sources:
 
 # Ingest validation guard (FR-13, R-9)
 validation:
-  # Plausibility band for the KSE-100 index level. Rows whose close falls outside
-  # [min_level, max_level] are rejected. KSE-100 historically ~1,000 (1990s) up to
-  # ~130,000+ (2025). Generous bounds reject corrupt values (e.g. yfinance 0.0000)
-  # without discarding legitimate history.
-  min_level: 500.0
+  # Plausibility band covering BOTH per-share stock prices and the index level.
+  # Individual PSX shares can trade at a few PKR while the KSE-100 index is ~130,000+,
+  # so the band is wide; its job is to reject corrupt values (e.g. yfinance 0.0000)
+  # and gross outliers. The zero/null/negative check is the primary guard; the
+  # daily-move check catches spikes. (Per-symbol bands are a future refinement.)
+  min_level: 1.0
   max_level: 500000.0
   # A single-day move larger than this fraction vs the previous valid close is
   # flagged as implausible (e.g. 0.40 = 40%). Logged + skipped, not stored.

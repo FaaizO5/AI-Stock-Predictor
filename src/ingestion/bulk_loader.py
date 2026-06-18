@@ -71,18 +71,24 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df[keep]
 
 
+def raw_csv_path(symbol: str) -> Path:
+    """Per-symbol bulk CSV location: ``data/raw/<SYMBOL>.csv``."""
+    return resolve_path("data/raw") / f"{symbol}.csv"
+
+
 def load_bulk(
+    symbol: str,
     csv_path: str | Path | None = None,
     *,
     source: str = "investing.com",
     engine: Engine | None = None,
 ) -> IngestReport:
-    """Load the Investing.com bulk CSV into ``prices`` via the validation guard."""
-    path = Path(csv_path) if csv_path else resolve_path(CONFIG["data"]["raw_csv"])
+    """Load one symbol's Investing.com bulk CSV into ``prices`` via the guard."""
+    path = Path(csv_path) if csv_path else raw_csv_path(symbol)
     if not path.exists():
         raise FileNotFoundError(
-            f"Bulk CSV not found at {path}. Export it from Investing.com "
-            f"(Karachi 100 -> Historical Data -> max range) and place it there."
+            f"Bulk CSV for {symbol} not found at {path}. Export it from Investing.com "
+            f"(company -> Historical Data -> max range) or run scripts/generate_sample_data.py."
         )
 
     df = pd.read_csv(path, dtype=str)  # parse as strings; the guard coerces types
@@ -95,17 +101,18 @@ def load_bulk(
     raw_rows: list[dict[str, Any]] = []
     for rec in df.to_dict(orient="records"):
         rec["source"] = source
+        rec["symbol"] = symbol
         raw_rows.append(rec)
 
-    result = validate_batch(raw_rows, prev_close=recent_close(engine))
+    result = validate_batch(raw_rows, prev_close=recent_close(symbol, engine))
 
-    clean_dicts = [_to_dict(c, source) for c in result.clean]
-    inserted = insert_prices(clean_dicts, engine=engine)
+    clean_dicts = [{**_to_dict(c, source), "symbol": symbol} for c in result.clean]
+    inserted = insert_prices(clean_dicts, symbol=symbol, engine=engine)
 
-    log_rejects("L1_bulk", result.rejects, engine=engine)
+    log_rejects(f"L1_bulk:{symbol}", result.rejects, engine=engine)
     status = "ok" if result.n_rejected == 0 else "ok_with_rejects"
     log_ingestion(
-        "L1_bulk", status, result.n_ok, result.n_rejected,
+        f"L1_bulk:{symbol}", status, result.n_ok, result.n_rejected,
         message=f"file={path.name}; inserted={inserted}", engine=engine,
     )
 
@@ -115,6 +122,18 @@ def load_bulk(
         rows_rejected=result.n_rejected,
         rows_inserted=inserted,
     )
+
+
+def load_all(engine: Engine | None = None) -> dict[str, IngestReport]:
+    """Load every universe symbol's bulk CSV (skips missing files gracefully)."""
+    from src.config import universe_symbols
+    reports: dict[str, IngestReport] = {}
+    for s in universe_symbols(include_index=True):
+        try:
+            reports[s["symbol"]] = load_bulk(s["symbol"], engine=engine)
+        except FileNotFoundError as exc:
+            log_ingestion(f"L1_bulk:{s['symbol']}", "error", 0, 0, message=str(exc), engine=engine)
+    return reports
 
 
 def _to_dict(row: CleanRow, source: str) -> dict[str, Any]:

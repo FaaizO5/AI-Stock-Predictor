@@ -41,7 +41,8 @@ def test_ingest_daily_inserts_validated_row(tmp_path, monkeypatch):
     # Avoid the live network: feed the parsed fixture row.
     monkeypatch.setattr(daily_scraper, "fetch_latest_day", lambda *a, **k: newest)
 
-    summary = ingest_daily(engine=engine)
+    summary = ingest_daily("TEST", engine=engine)
+    assert summary["symbol"] == "TEST"
     assert summary["fetched"] == 1
     assert summary["inserted"] == 1
     assert summary["rejected"] == 0
@@ -53,8 +54,8 @@ def test_ingest_daily_graceful_on_network_failure(tmp_path, monkeypatch):
     # Simulate a network/JS-render failure: fetch returns None.
     monkeypatch.setattr(daily_scraper, "fetch_latest_day", lambda *a, **k: None)
 
-    summary = ingest_daily(engine=engine)  # must NOT raise
-    assert summary == {"fetched": 0, "inserted": 0, "rejected": 0}
+    summary = ingest_daily("TEST", engine=engine)  # must NOT raise
+    assert summary == {"symbol": "TEST", "fetched": 0, "inserted": 0, "rejected": 0}
     assert count_rows("prices", engine) == 0
 
 
@@ -64,7 +65,7 @@ def test_ingest_daily_rejects_bad_scraped_row(tmp_path, monkeypatch):
            "low": "0", "close": "0.0000", "volume": "0"}
     monkeypatch.setattr(daily_scraper, "fetch_latest_day", lambda *a, **k: bad)
 
-    summary = ingest_daily(engine=engine)
+    summary = ingest_daily("TEST", engine=engine)
     assert summary["inserted"] == 0
     assert summary["rejected"] == 1
     assert count_rows("prices", engine) == 0

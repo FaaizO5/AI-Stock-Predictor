@@ -13,24 +13,37 @@ from src.db.connection import get_engine
 # Ordered DDL statements. prices is created first because other tables reference
 # prices.date as a logical foreign key.
 DDL_STATEMENTS: list[str] = [
-    # Layer 1/2 OHLCV — the canonical price history. prices.date is the natural key.
+    # Tradable universe (index + individual stocks).
+    """
+    CREATE TABLE IF NOT EXISTS symbols (
+        symbol   TEXT PRIMARY KEY,
+        name     TEXT,
+        is_index INTEGER DEFAULT 0,
+        active   INTEGER DEFAULT 1
+    )
+    """,
+    # Layer 1/2 OHLCV — canonical per-symbol price history. (symbol, date) is unique.
     """
     CREATE TABLE IF NOT EXISTS prices (
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        date        TEXT    NOT NULL UNIQUE,
+        symbol      TEXT    NOT NULL,
+        date        TEXT    NOT NULL,
         open        REAL,
         high        REAL,
         low         REAL,
         close       REAL    NOT NULL,
         volume      INTEGER,
         source      TEXT,
-        ingested_at TEXT
+        ingested_at TEXT,
+        UNIQUE (symbol, date)
     )
     """,
-    # Layer 3 live/intraday quotes (written by the background scheduler).
+    "CREATE INDEX IF NOT EXISTS idx_prices_symbol_date ON prices(symbol, date)",
+    # Layer 3 live/intraday quotes per symbol (written by the background scheduler).
     """
     CREATE TABLE IF NOT EXISTS live_quotes (
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol   TEXT NOT NULL,
         ts       TEXT NOT NULL,
         value    REAL NOT NULL,
         day_high REAL,
@@ -39,7 +52,7 @@ DDL_STATEMENTS: list[str] = [
         source   TEXT
     )
     """,
-    "CREATE INDEX IF NOT EXISTS idx_live_quotes_ts ON live_quotes(ts)",
+    "CREATE INDEX IF NOT EXISTS idx_live_quotes_symbol_ts ON live_quotes(symbol, ts)",
     # Scraped news headlines.
     """
     CREATE TABLE IF NOT EXISTS news (
@@ -68,6 +81,7 @@ DDL_STATEMENTS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS predictions (
         id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol            TEXT,
         predicted_at      TEXT,
         target_date       TEXT,
         model_name        TEXT,
@@ -78,7 +92,7 @@ DDL_STATEMENTS: list[str] = [
         actual_close      REAL,
         abs_error         REAL,
         correct_direction INTEGER,
-        UNIQUE (target_date, model_version)
+        UNIQUE (symbol, target_date, model_version)
         -- NOTE: target_date is a LOGICAL link to prices.date, intentionally NOT a
         -- DB foreign key: a next-day forecast is logged for a future date that has
         -- no prices row yet (FR-12). backfill_actuals fills the actual once it exists.
@@ -88,6 +102,7 @@ DDL_STATEMENTS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS model_metrics (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol        TEXT,
         model_name    TEXT,
         model_version TEXT,
         split         TEXT,
@@ -104,6 +119,7 @@ DDL_STATEMENTS: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS backtests (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol          TEXT,
         model_version   TEXT,
         period_start    TEXT,
         period_end      TEXT,
@@ -150,18 +166,33 @@ DDL_STATEMENTS: list[str] = [
 ]
 
 TABLE_NAMES = [
-    "prices", "live_quotes", "news", "sentiment", "predictions",
+    "symbols", "prices", "live_quotes", "news", "sentiment", "predictions",
     "model_metrics", "backtests", "users", "ingestion_log", "validation_rejects",
 ]
 
 
 def init_db(engine: Engine | None = None) -> Engine:
-    """Create all tables if they do not exist. Idempotent."""
+    """Create all tables if they do not exist, and seed the universe. Idempotent."""
     engine = engine or get_engine()
     with engine.begin() as conn:
         for stmt in DDL_STATEMENTS:
             conn.execute(text(stmt))
+        _seed_symbols(conn)
     return engine
+
+
+def _seed_symbols(conn) -> None:
+    """Seed/refresh the symbols table from config.yaml's universe (idempotent)."""
+    from src.config import universe_symbols  # local import avoids a circular import
+    for s in universe_symbols(include_index=True):
+        conn.execute(
+            text(
+                """INSERT INTO symbols (symbol, name, is_index, active)
+                   VALUES (:symbol, :name, :is_index, 1)
+                   ON CONFLICT(symbol) DO UPDATE SET name=excluded.name, is_index=excluded.is_index"""
+            ),
+            {"symbol": s["symbol"], "name": s["name"], "is_index": int(s["is_index"])},
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover

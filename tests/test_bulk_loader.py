@@ -30,7 +30,7 @@ def test_bulk_load_inserts_clean_and_rejects_bad(tmp_path):
     csv_path.write_text(CSV, encoding="utf-8")
     engine = _temp_engine(tmp_path)
 
-    report = load_bulk(csv_path, engine=engine)
+    report = load_bulk("TEST", csv_path, engine=engine)
 
     assert report.rows_read == 4
     assert report.rows_ok == 3          # one 0.0000 row rejected
@@ -51,8 +51,8 @@ def test_bulk_load_is_idempotent(tmp_path):
     csv_path.write_text(CSV, encoding="utf-8")
     engine = _temp_engine(tmp_path)
 
-    first = load_bulk(csv_path, engine=engine)
-    second = load_bulk(csv_path, engine=engine)
+    first = load_bulk("TEST", csv_path, engine=engine)
+    second = load_bulk("TEST", csv_path, engine=engine)
 
     assert first.rows_inserted == 3
     assert second.rows_inserted == 0      # duplicate dates ignored on re-run

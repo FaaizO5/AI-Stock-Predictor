@@ -10,18 +10,19 @@ from __future__ import annotations
 
 from src.config import seed_everything
 from src.db.schema import init_db
-from src.ingestion.live_scraper import poll_once
+from src.ingestion.live_scraper import poll_all
 
 
 def main() -> int:
     seed_everything()
     init_db()
-    summary = poll_once()
-    if summary["stored"]:
-        print(f"live quote stored ({summary})")
+    summaries = poll_all()
+    stored = sum(s["stored"] for s in summaries)
+    if stored:
+        print(f"live quotes stored for {stored}/{len(summaries)} symbols")
     else:
-        print("no live quote stored (market closed / source unreachable) — "
-              "dashboard uses last cached value (NFR-2)")
+        print("no live quotes stored (market closed / source unreachable) — "
+              "dashboard uses last cached values (NFR-2)")
     return 0
 
 

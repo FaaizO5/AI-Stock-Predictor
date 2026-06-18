@@ -41,25 +41,27 @@ def is_market_hours(now: datetime | None = None) -> bool:
 
 
 def live_job() -> None:
-    """60s job: poll the live value only during market hours."""
+    """60s job: poll live values for the whole universe, only during market hours."""
     if not is_market_hours():
         return
-    from src.ingestion.live_scraper import poll_once
+    from src.ingestion.live_scraper import poll_all
     try:
-        summary = poll_once()
-        if summary["stored"]:
-            log.info("live quote stored")
+        summaries = poll_all()
+        stored = sum(s["stored"] for s in summaries)
+        if stored:
+            log.info("live quotes stored for %d symbols", stored)
     except Exception as exc:  # noqa: BLE001 - never let a job crash the scheduler
         log.warning("live_job error: %s", exc)
 
 
 def daily_job() -> None:
-    """End-of-day job: append the latest trading day + backfill prediction actuals."""
+    """End-of-day job: append the latest trading day for all symbols + backfill actuals."""
     from src.pipeline.backfill_actuals import backfill_actuals
-    from src.ingestion.daily_scraper import ingest_daily
+    from src.ingestion.daily_scraper import ingest_all_daily
     try:
-        summary = ingest_daily()
-        log.info("daily ingest: %s", summary)
+        summaries = ingest_all_daily()
+        log.info("daily ingest: %d symbols, %d rows inserted",
+                 len(summaries), sum(s["inserted"] for s in summaries))
         n = backfill_actuals()
         log.info("backfilled %d matured prediction(s)", n)
     except Exception as exc:  # noqa: BLE001
