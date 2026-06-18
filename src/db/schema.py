@@ -61,8 +61,7 @@ DDL_STATEMENTS: list[str] = [
         n_headlines INTEGER,
         n_pos       INTEGER,
         n_neg       INTEGER,
-        n_neu       INTEGER,
-        FOREIGN KEY (date) REFERENCES prices(date)
+        n_neu       INTEGER
     )
     """,
     # Logged predictions with eventual actuals (FR-12).
@@ -79,8 +78,10 @@ DDL_STATEMENTS: list[str] = [
         actual_close      REAL,
         abs_error         REAL,
         correct_direction INTEGER,
-        UNIQUE (target_date, model_version),
-        FOREIGN KEY (target_date) REFERENCES prices(date)
+        UNIQUE (target_date, model_version)
+        -- NOTE: target_date is a LOGICAL link to prices.date, intentionally NOT a
+        -- DB foreign key: a next-day forecast is logged for a future date that has
+        -- no prices row yet (FR-12). backfill_actuals fills the actual once it exists.
     )
     """,
     # Per-model evaluation metrics (per split / regime).

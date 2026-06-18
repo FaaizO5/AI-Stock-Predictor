@@ -246,6 +246,28 @@ def insert_predictions(records: Iterable[Mapping[str, Any]], engine: Engine | No
     return len(records)
 
 
+def insert_backtest(record: Mapping[str, Any], engine: Engine | None = None) -> None:
+    """Store one backtest result row (FR-14)."""
+    engine = get_ready_engine(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """INSERT INTO backtests
+                   (model_version, period_start, period_end, strategy_return, buyhold_return,
+                    sharpe, max_drawdown, cost_per_side, created_at)
+                   VALUES (:model_version, :period_start, :period_end, :strategy_return,
+                           :buyhold_return, :sharpe, :max_drawdown, :cost_per_side, :created_at)"""
+            ),
+            {"model_version": record.get("model_version"),
+             "period_start": record.get("period_start"), "period_end": record.get("period_end"),
+             "strategy_return": record.get("strategy_return"),
+             "buyhold_return": record.get("buyhold_return"),
+             "sharpe": record.get("sharpe"), "max_drawdown": record.get("max_drawdown"),
+             "cost_per_side": record.get("cost_per_side"),
+             "created_at": _utcnow()},
+        )
+
+
 def read_predictions(engine: Engine | None = None) -> pd.DataFrame:
     """Read logged predictions ordered by target date (read-only helper)."""
     engine = get_ready_engine(engine)

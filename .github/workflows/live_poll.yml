@@ -1,0 +1,24 @@
+name: Live poll (cloud scheduler)
+
+# Cloud best-effort live updates. GitHub cron granularity is ~5 min and not
+# guaranteed, so true 60s refresh is LOCAL-ONLY (run the APScheduler process);
+# the dashboard is honestly labelled "near real-time" (plan §6.3).
+on:
+  schedule:
+    - cron: "*/5 4-10 * * 1-5"   # ~09:00-15:00 PKT in UTC, Mon-Fri
+  workflow_dispatch:
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: cloud
+      TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements-app.txt requests
+      - run: python -m src.pipeline.poll_live

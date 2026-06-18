@@ -1,0 +1,31 @@
+name: Daily ingest (cloud scheduler)
+
+# The cloud equivalent of the local APScheduler daily job: after PSX close it
+# scrapes the latest day, refreshes the forecast, and backfills matured actuals,
+# writing to the hosted Turso DB. Streamlit Cloud only reads (R-8, plan §6.3).
+on:
+  schedule:
+    - cron: "0 12 * * 1-5"   # ~17:00 PKT, Mon-Fri (after PSX close)
+  workflow_dispatch:
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: cloud
+      TURSO_DB_URL: ${{ secrets.TURSO_DB_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Load bulk history (idempotent) + ingest latest day
+        run: |
+          python -m src.pipeline.load_bulk
+          python -m src.pipeline.ingest_daily
+      - name: Refresh forecast + backfill matured actuals
+        run: |
+          python -m src.pipeline.predict_eod --variant price_only
+          python -m src.pipeline.backfill_actuals

@@ -19,10 +19,16 @@ import argparse
 from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 
 from src.config import resolve_path, seed_everything
-from src.db.repository import insert_model_metrics
+from src.db.repository import (
+    insert_backtest,
+    insert_model_metrics,
+    insert_predictions,
+)
 from src.db.schema import init_db
+from src.evaluation.backtest import backtest
 from src.evaluation.metrics import compute_all, correct_direction_mask
 from src.evaluation.significance import binomial_test
 from src.features.indicators import feature_columns
@@ -33,6 +39,7 @@ from src.models.lstm import LSTMPredictor
 from src.models.naive import NaivePredictor
 from src.models.split import chronological_split
 from src.pipeline.build_features import build_feature_frame
+from src.signal.rules import derive_signal, predicted_pct
 
 
 @dataclass
@@ -45,6 +52,9 @@ class Dataset:
     idx: object
     scaler: TrainOnlyScaler
     close_index: int
+    feats: np.ndarray        # full raw feature matrix (all rows) for forecasting
+    all_dates: np.ndarray    # date per feature row
+    window: int
 
 
 def prepare_data(variant: str) -> Dataset:
@@ -52,6 +62,9 @@ def prepare_data(variant: str) -> Dataset:
     df = build_feature_frame(include_sentiment=include_sentiment)
     feat_cols = feature_columns(df, include_sentiment=include_sentiment)
     close_index = feat_cols.index("close")
+    window = make_windows.__defaults__ and None  # noqa: keep import used
+    from src.config import CONFIG
+    window = CONFIG["features"]["window"]
 
     X_raw, y, dates = make_windows(df, feat_cols)
     idx = chronological_split(len(X_raw))
@@ -60,7 +73,11 @@ def prepare_data(variant: str) -> Dataset:
     X_scaled = scaler.transform_X(X_raw)
     y_scaled = scaler.transform_y(y)
 
-    return Dataset(X_raw, y, X_scaled, y_scaled, dates, idx, scaler, close_index)
+    feats = df[feat_cols].to_numpy(dtype=np.float32)
+    all_dates = df["date"].astype(str).to_numpy()
+
+    return Dataset(X_raw, y, X_scaled, y_scaled, dates, idx, scaler, close_index,
+                   feats, all_dates, window)
 
 
 def _evaluate(model, X_eval, y_true, last_close):
@@ -70,7 +87,66 @@ def _evaluate(model, X_eval, y_true, last_close):
     return preds, metrics, sig
 
 
-def run(variant: str = "price_only", timegan_iters: int | None = None) -> dict:
+def persist_outputs(data: Dataset, variant: str, model, model_repr: str,
+                    preds_test: np.ndarray) -> dict:
+    """Persist the champion model's test predictions, the backtest, and the next-day
+    forecast to the DB so the dashboard reads real outputs (FR-10/11/12/14).
+
+    ``model_repr`` is 'raw' (naive/ARIMA consume index-point windows) or 'scaled'
+    (LSTM/TimeGAN consume feature-scaled windows) — it controls how the single
+    next-day forecast window is fed to the model.
+    """
+    te = data.idx.test
+    y_test = data.y[te]
+    last_close_test = data.X_raw[:, -1, data.close_index][te]
+    test_dates = data.dates[te]
+
+    pct = predicted_pct(preds_test, last_close_test)
+    correct = correct_direction_mask(y_test, preds_test, last_close_test)
+
+    records = []
+    for i in range(len(y_test)):
+        records.append({
+            "target_date": str(test_dates[i])[:10],
+            "model_name": model.name, "model_version": variant,
+            "predicted_close": float(preds_test[i]), "predicted_pct": float(pct[i]),
+            "signal": derive_signal(float(pct[i])),
+            "actual_close": float(y_test[i]),
+            "abs_error": float(abs(y_test[i] - preds_test[i])),
+            "correct_direction": int(correct[i]),
+        })
+
+    # Next-day forecast from the most recent N-day window (true out-of-sample).
+    last_window = data.feats[-data.window:].reshape(1, data.window, -1)
+    fc_input = data.scaler.transform_X(last_window) if model_repr == "scaled" else last_window
+    fc_close = float(model.predict(fc_input)[0])
+    last_actual = float(data.feats[-1, data.close_index])
+    fc_pct = fc_close / last_actual - 1.0
+    next_date = (pd.to_datetime(data.all_dates[-1]) + pd.tseries.offsets.BDay(1)).strftime("%Y-%m-%d")
+    records.append({
+        "target_date": next_date, "model_name": model.name, "model_version": variant,
+        "predicted_close": fc_close, "predicted_pct": fc_pct,
+        "signal": derive_signal(fc_pct), "actual_close": None,
+        "abs_error": None, "correct_direction": None,
+    })
+    insert_predictions(records)
+
+    # Backtest the working model's signals over the test close path.
+    signals = np.array([derive_signal(float(p)) for p in pct])
+    bt_result, _curve = backtest(y_test, signals)
+    insert_backtest({
+        "model_version": f"{model.name}", "period_start": str(test_dates[0])[:10],
+        "period_end": str(test_dates[-1])[:10],
+        "strategy_return": bt_result.strategy_return, "buyhold_return": bt_result.buyhold_return,
+        "sharpe": bt_result.sharpe, "max_drawdown": bt_result.max_drawdown,
+        "cost_per_side": bt_result.cost_per_side,
+    })
+    return {"next_date": next_date, "forecast_close": fc_close, "forecast_pct": fc_pct,
+            "signal": derive_signal(fc_pct), "backtest": bt_result.as_dict()}
+
+
+def run(variant: str = "price_only", timegan_iters: int | None = None,
+        persist: bool = True) -> dict:
     seed_everything()
     init_db()
     data = prepare_data(variant)
@@ -116,7 +192,30 @@ def run(variant: str = "price_only", timegan_iters: int | None = None) -> dict:
                      "dir_acc": m.dir_acc, "p_value": sig.p_value})
     insert_model_metrics(rows)
 
+    # Persist the CHAMPION model's predictions, backtest, and next-day forecast so
+    # the dashboard shows real outputs (FR-10/11/12/14). Champion = the model with
+    # the highest directional accuracy among the trained candidates that beats the
+    # naive baseline (LSTM is the designated fallback if nothing else qualifies).
+    forecast = None
+    if persist:
+        model_objs = {"arima": (arima, "raw"), "lstm": (lstm, "scaled")}
+        naive_acc = results["naive"][1].dir_acc
+        candidates = {k: results[k][1].dir_acc for k in model_objs if results[k][1].dir_acc > naive_acc}
+        champ_key = max(candidates, key=candidates.get) if candidates else "lstm"
+        champ_model, champ_repr = model_objs[champ_key]
+        print(f"\nChampion model (drives dashboard forecast/signal/backtest): "
+              f"{champ_model.name} (dir-acc {results[champ_key][1].dir_acc:.3f})")
+        forecast = persist_outputs(data, variant, champ_model, champ_repr, results[champ_key][0])
+
     _print_table(variant, results)
+    if forecast:
+        bt = forecast["backtest"]
+        print(f"\nNext-day forecast ({forecast['next_date']}): "
+              f"{forecast['forecast_close']:,.0f} ({forecast['forecast_pct']*100:+.2f}%) "
+              f"-> {forecast['signal']}")
+        print(f"Backtest (champion, test): strategy {bt['strategy_return']*100:+.1f}% vs "
+              f"buy&hold {bt['buyhold_return']*100:+.1f}% | Sharpe {bt['sharpe']:.2f} | "
+              f"maxDD {bt['max_drawdown']*100:.1f}% | trades {bt['n_trades']}")
 
     # --- naive-baseline gate (trained local models, excl. TimeGAN) -----------
     naive_acc = results["naive"][1].dir_acc
