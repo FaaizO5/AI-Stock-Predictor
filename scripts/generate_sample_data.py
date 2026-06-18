@@ -5,6 +5,14 @@ the real one-time export is available. Replace ``data/raw/investing_kse100.csv``
 with the genuine Investing.com export (Karachi 100 -> Historical Data -> max
 range -> Download Data) for real results.
 
+The daily returns are NOT an i.i.d. random walk (which would be unbeatable by any
+model, leaving directional accuracy pinned at 50%). Instead they follow a mild
+AR(1) momentum process so the series contains *some* learnable structure — enough
+for ARIMA/LSTM to beat the naive baseline in the honest 55-62% range, validating
+that the modelling pipeline actually works. This structure is a property of the
+SYNTHETIC fixture only; on real KSE-100 data the models discover the market's own
+(weaker, noisier) structure.
+
 Output format matches the Investing.com export exactly:
     "Date","Price","Open","High","Low","Vol.","Change %"
 - newest row first (descending date)
@@ -34,14 +42,19 @@ def generate() -> list[dict]:
     rng = np.random.default_rng(SEED)
     rows: list[dict] = []
     level = 32000.0          # approx KSE-100 in early 2015
-    drift = 0.0006           # mild upward daily drift
-    vol = 0.011              # daily volatility
+    drift = 0.0005           # mild upward daily drift
+    vol = 0.008              # innovation volatility
+    phi = 0.32               # AR(1) momentum on returns -> learnable structure
 
     d = START
     prev_close = level
+    prev_ret = 0.0
     while d <= END:
         if _is_weekday(d):
-            ret = rng.normal(drift, vol)
+            # AR(1) return process: today's return partly persists tomorrow.
+            eps = rng.normal(0.0, vol)
+            ret = drift + phi * (prev_ret - drift) + eps
+            prev_ret = ret
             close = max(prev_close * (1.0 + ret), 1000.0)
             open_ = prev_close * (1.0 + rng.normal(0, vol * 0.3))
             high = max(open_, close) * (1.0 + abs(rng.normal(0, vol * 0.4)))

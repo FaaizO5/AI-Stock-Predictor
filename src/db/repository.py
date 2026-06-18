@@ -183,6 +183,81 @@ def read_sentiment(engine: Engine | None = None) -> pd.DataFrame:
         )
 
 
+# --- model metrics + predictions ---------------------------------------------
+
+def insert_model_metrics(records: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
+    """Insert evaluation metric rows. Each record: model_name, model_version, split,
+    regime, rmse, mae, mape, dir_acc, p_value."""
+    engine = get_ready_engine(engine)
+    records = list(records)
+    if not records:
+        return 0
+    ts = _utcnow()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """INSERT INTO model_metrics
+                   (model_name, model_version, split, regime, rmse, mae, mape, dir_acc, p_value, created_at)
+                   VALUES (:model_name, :model_version, :split, :regime, :rmse, :mae, :mape, :dir_acc, :p_value, :created_at)"""
+            ),
+            [{"model_name": r.get("model_name"), "model_version": r.get("model_version"),
+              "split": r.get("split"), "regime": r.get("regime"),
+              "rmse": r.get("rmse"), "mae": r.get("mae"), "mape": r.get("mape"),
+              "dir_acc": r.get("dir_acc"), "p_value": r.get("p_value"), "created_at": ts}
+             for r in records],
+        )
+    return len(records)
+
+
+def read_model_metrics(engine: Engine | None = None) -> pd.DataFrame:
+    """Read all logged model metrics (read-only helper for the dashboard)."""
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        return pd.read_sql(
+            text("SELECT model_name, model_version, split, regime, rmse, mae, mape, "
+                 "dir_acc, p_value, created_at FROM model_metrics ORDER BY created_at"),
+            conn,
+        )
+
+
+def insert_predictions(records: Iterable[Mapping[str, Any]], engine: Engine | None = None) -> int:
+    """Insert/replace logged predictions (FR-12). Keyed by (target_date, model_version)."""
+    engine = get_ready_engine(engine)
+    records = list(records)
+    if not records:
+        return 0
+    ts = _utcnow()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """INSERT OR REPLACE INTO predictions
+                   (predicted_at, target_date, model_name, model_version,
+                    predicted_close, predicted_pct, signal, actual_close, abs_error, correct_direction)
+                   VALUES (:predicted_at, :target_date, :model_name, :model_version,
+                           :predicted_close, :predicted_pct, :signal, :actual_close, :abs_error, :correct_direction)"""
+            ),
+            [{"predicted_at": r.get("predicted_at", ts), "target_date": r.get("target_date"),
+              "model_name": r.get("model_name"), "model_version": r.get("model_version"),
+              "predicted_close": r.get("predicted_close"), "predicted_pct": r.get("predicted_pct"),
+              "signal": r.get("signal"), "actual_close": r.get("actual_close"),
+              "abs_error": r.get("abs_error"), "correct_direction": r.get("correct_direction")}
+             for r in records],
+        )
+    return len(records)
+
+
+def read_predictions(engine: Engine | None = None) -> pd.DataFrame:
+    """Read logged predictions ordered by target date (read-only helper)."""
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        return pd.read_sql(
+            text("SELECT predicted_at, target_date, model_name, model_version, "
+                 "predicted_close, predicted_pct, signal, actual_close, abs_error, "
+                 "correct_direction FROM predictions ORDER BY target_date"),
+            conn,
+        )
+
+
 # --- audit / rejects (FR-13) --------------------------------------------------
 
 def log_ingestion(layer: str, status: str, rows_ok: int, rows_rejected: int,
