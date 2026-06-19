@@ -7,8 +7,12 @@ import streamlit as st
 from app.auth import require_login
 from src.db.repository import read_news, read_sentiment
 
-require_login(st)
+user = require_login(st)
 st.set_page_config(page_title="Sentiment", page_icon="📰")
+
+if user["role"] != "analyst":
+    st.warning("The sentiment view is for analyst accounts.")
+    st.stop()
 
 st.title("📰 News sentiment")
 st.caption("Sentiment is an enhancement, not a hard dependency; history is shallow (~1–2 yrs).")
