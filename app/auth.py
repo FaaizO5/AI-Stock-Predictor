@@ -105,9 +105,8 @@ def require_login(st) -> dict:
     with tab_register:
         u2 = st.text_input("Choose a username", key="reg_user")
         p2 = st.text_input("Choose a password", type="password", key="reg_pass")
-        role = st.selectbox("Account type", ["retail", "analyst"], key="reg_role")
         if st.button("Create account", key="reg_btn"):
-            ok, msg = register_user(u2, p2, role)
+            ok, msg = register_user(u2, p2)
             (st.success if ok else st.error)(msg)
 
     st.stop()

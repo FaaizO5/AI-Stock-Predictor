@@ -21,7 +21,7 @@ logout_button(st)
 
 st.title("📈 PSX Market — Forecasts & Signals")
 st.caption(DISCLAIMER)
-st.sidebar.success(f"Signed in as {user['username']} ({user['role']})")
+st.sidebar.success(f"Signed in as {user['username']}")
 
 overview = read_market_overview()
 if overview.empty:

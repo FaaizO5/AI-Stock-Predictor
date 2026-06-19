@@ -13,7 +13,7 @@ from src.db.repository import (
     read_symbols,
 )
 
-user = require_login(st)
+require_login(st)
 st.set_page_config(page_title="Stock Detail", page_icon="🔎", layout="wide")
 
 st.title("🔎 Stock Detail")
@@ -63,14 +63,13 @@ if not matured.empty:
     st.line_chart(matured.set_index("target_date")[["predicted_close", "actual_close"]],
                   height=300)
 
-# Backtest (analyst only).
-if user["role"] == "analyst":
-    bt = read_backtests(symbol=symbol)
-    if not bt.empty:
-        st.subheader("Backtest vs buy-and-hold (after costs)")
-        r = bt.iloc[0]
-        x, y, z = st.columns(3)
-        x.metric("Strategy return", f"{r['strategy_return']*100:.1f}%",
-                 f"{(r['strategy_return']-r['buyhold_return'])*100:+.1f}% vs B&H")
-        y.metric("Sharpe", f"{r['sharpe']:.2f}")
-        z.metric("Max drawdown", f"{r['max_drawdown']*100:.1f}%")
+# Backtest vs buy-and-hold (after PSX costs).
+bt = read_backtests(symbol=symbol)
+if not bt.empty:
+    st.subheader("Backtest vs buy-and-hold (after costs)")
+    r = bt.iloc[0]
+    x, y, z = st.columns(3)
+    x.metric("Strategy return", f"{r['strategy_return']*100:.1f}%",
+             f"{(r['strategy_return']-r['buyhold_return'])*100:+.1f}% vs B&H")
+    y.metric("Sharpe", f"{r['sharpe']:.2f}")
+    z.metric("Max drawdown", f"{r['max_drawdown']*100:.1f}%")
