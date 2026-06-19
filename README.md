@@ -14,14 +14,16 @@ and the blueprint in [`docs/TECHNICAL_PLAN.md`](docs/TECHNICAL_PLAN.md).
 > **Not financial advice.** Academic forecasting tool; predictions are probabilistic
 > and may be wrong. Live view is "near real-time" (1-minute refresh), not tick-by-tick.
 
-## ⚠️ Data note — synthetic placeholder
-`data/raw/<SYMBOL>.csv` (one per symbol) is **synthetic placeholder data** (see
-`scripts/generate_sample_data.py`) so the full pipeline runs end-to-end before real
-data is available. Each series uses an AR(1) momentum process so the models have
-learnable structure (a pure random walk is unbeatable by design — directional
-accuracy pinned at 50%). **For thesis results, replace each file with the real
-per-company history** — scrape via PSX DataPortal (`python -m src.pipeline.ingest_daily`)
-or drop in real exports — and re-run from "Quickstart".
+## Data
+**Real data is the default.** `python -m src.pipeline.load_history` pulls genuine
+per-symbol daily history (close + volume + open, ~5 yrs) from the verified PSX
+DataPortal JSON endpoints (`dps.psx.com.pk/timeseries/eod/<SYM>`), and the live view
+reads `…/timeseries/int/<SYM>`. No high/low are provided, which is fine — every
+technical indicator we use is close-based. Every row passes the validation guard
+(zero/null/negative, range, duplicate, and a split-cascade-safe daily-move check).
+
+A **synthetic** generator (`scripts/generate_sample_data.py` + `load_bulk`) remains
+as an offline fallback for development without network.
 
 The tradable **universe** (index + ~12 pilot stocks) is defined in `config.yaml`
 under `universe:`. Add tickers there to scale toward the full KSE-100.
@@ -51,11 +53,13 @@ python -m venv .venv
 pip install -r requirements.txt
 cp .env.example .env              # APP_ENV=local
 
-python scripts/generate_sample_data.py     # placeholder per-symbol CSVs (skip if using real data)
-python -m src.pipeline.load_bulk            # load every symbol -> validate -> SQLite
+python -m src.pipeline.load_history         # REAL PSX DataPortal EOD history -> validate -> SQLite
 python -m src.pipeline.build_features       # per-symbol indicators + windows
 python -m src.pipeline.train                # train every symbol, per-symbol naive gate, persist
 streamlit run app/Home.py                   # Binance-style dashboard (reads the DB)
+
+# (synthetic fallback, no network: `python scripts/generate_sample_data.py`
+#  then `python -m src.pipeline.load_bulk` instead of load_history)
 ```
 
 Run the live loop in a **separate** terminal (writes to the DB; the dashboard reads):
@@ -66,7 +70,8 @@ python -m src.scheduler.runner
 ## Pipeline commands
 | Command | Purpose |
 |---|---|
-| `python -m src.pipeline.load_bulk [SYMBOL]` | Load bulk CSVs through the validation guard — all symbols, or one (FR-1, FR-13) |
+| `python -m src.pipeline.load_history [SYMBOL]` | Load REAL PSX DataPortal EOD history through the guard — all symbols, or one (FR-1, FR-13) |
+| `python -m src.pipeline.load_bulk [SYMBOL]` | Load local bulk CSVs through the guard (synthetic/offline fallback) |
 | `python -m src.pipeline.ingest_daily` | Scrape + append latest trading day for every symbol (FR-2) |
 | `python -m src.pipeline.poll_live` | Poll one live quote per symbol (FR-3) |
 | `python -m src.pipeline.build_features` | Build per-symbol indicator + window features (FR-5/6) |

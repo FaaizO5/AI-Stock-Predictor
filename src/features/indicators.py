@@ -100,12 +100,17 @@ def feature_columns(df: pd.DataFrame, include_sentiment: bool = False) -> list[s
 
     Price (OHLCV) + technical indicators, plus the sentiment score when requested
     and present (the price+sentiment variant; §3.4).
+
+    Columns that are entirely missing (all-NaN) are excluded — e.g. real PSX
+    DataPortal EOD data provides close+volume(+open) but no high/low, so those
+    columns are dropped rather than wiping every row at the windowing step. ``close``
+    is always required.
     """
     base = ["open", "high", "low", "close", "volume",
             "sma_10", "sma_20", "ema_12", "ema_26", "rsi",
             "macd", "macd_signal", "macd_hist",
             "bb_upper", "bb_lower", "bb_width", "volatility"]
-    cols = [c for c in base if c in df.columns]
-    if include_sentiment and "sentiment" in df.columns:
+    cols = [c for c in base if c in df.columns and (c == "close" or df[c].notna().any())]
+    if include_sentiment and "sentiment" in df.columns and df["sentiment"].notna().any():
         cols.append("sentiment")
     return cols

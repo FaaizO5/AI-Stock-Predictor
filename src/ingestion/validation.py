@@ -190,6 +190,14 @@ def validate_batch(
     for raw in sorted(rows, key=_key):
         clean, reason = validate_price_row(raw, prev_close=ref)
         if clean is None:
+            # If the row is structurally valid (positive, in-band, OHLC-consistent)
+            # and only tripped the daily-move check, it is most likely a stock split
+            # or a legitimate gap — advance the reference to it so we don't
+            # cascade-reject every subsequent (post-split) row. The split row itself
+            # is still skipped (we don't model a fake ±90% return).
+            structural, _ = validate_price_row(raw, prev_close=None)
+            if structural is not None:
+                ref = structural.close
             result.rejects.append({"raw_payload": dict(raw), "reason": reason})
             continue
         if clean.date in seen_dates:

@@ -42,15 +42,18 @@ data:
 sources:
   psx:
     symbol: "KSE100"
-    historical_url: "https://dps.psx.com.pk/historical"
-    live_url: "https://dps.psx.com.pk/"
+    # Real PSX DataPortal JSON endpoints (verified):
+    #   eod/<SYM>  -> daily history  [ts, close, volume, open]
+    #   int/<SYM>  -> intraday live   [ts, price, volume]
+    eod_url: "https://dps.psx.com.pk/timeseries/eod"
     timeseries_url: "https://dps.psx.com.pk/timeseries/int/KSE100"
-    request_timeout: 15
+    historical_url: "https://dps.psx.com.pk/historical"
+    request_timeout: 20
   news:
     business_recorder: "https://www.brecorder.com/business-economy"
     dawn_business: "https://www.dawn.com/business"
     request_timeout: 15
-  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PSX-FYP-Research/1.0"
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
 
 # Ingest validation guard (FR-13, R-9)
 validation:
