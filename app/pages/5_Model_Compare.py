@@ -4,6 +4,7 @@ from __future__ import annotations
 import _bootstrap  # noqa: F401
 import streamlit as st
 
+from _bootstrap import pick_symbol
 from app.auth import require_login
 from src.db.repository import read_model_metrics
 
@@ -18,7 +19,8 @@ st.title("📊 Model comparison")
 st.caption("Every model is measured against the naive baseline. Honest target: "
            "55–62% directional accuracy; >68% on unseen data signals leakage.")
 
-metrics = read_model_metrics()
+symbol = pick_symbol(st, key="cmp_symbol")
+metrics = read_model_metrics(symbol=symbol)
 if metrics.empty:
     st.info("No metrics yet. Run `python -m src.pipeline.train` to populate `model_metrics`.")
     st.stop()

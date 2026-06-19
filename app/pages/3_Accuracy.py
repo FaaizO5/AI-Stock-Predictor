@@ -5,6 +5,7 @@ import _bootstrap  # noqa: F401
 import pandas as pd
 import streamlit as st
 
+from _bootstrap import pick_symbol
 from app.auth import require_login
 from src.db.repository import read_predictions
 
@@ -13,7 +14,8 @@ st.set_page_config(page_title="Accuracy", page_icon="🎯")
 
 st.title("🎯 Model accuracy over time")
 
-preds = read_predictions()
+symbol = pick_symbol(st, key="acc_symbol")
+preds = read_predictions(symbol=symbol)
 matured = preds[preds["actual_close"].notna()] if not preds.empty else preds
 
 if matured is None or matured.empty:

@@ -18,3 +18,16 @@ DISCLAIMER = (
     "probabilistic and may be wrong. Near real-time (1-minute refresh), not "
     "tick-by-tick."
 )
+
+
+def pick_symbol(st, key: str, include_index: bool = True) -> str | None:
+    """Render a symbol selectbox and return the chosen ticker (or None if empty)."""
+    from src.db.repository import read_symbols
+
+    syms = read_symbols(active_only=True, include_index=include_index)
+    if syms.empty:
+        st.warning("No symbols configured.")
+        return None
+    labels = {f"{r['symbol']} — {r['name']}": r["symbol"] for _, r in syms.iterrows()}
+    choice = st.selectbox("Symbol", list(labels.keys()), key=key)
+    return labels[choice]
