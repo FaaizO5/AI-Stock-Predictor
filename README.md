@@ -78,6 +78,7 @@ python -m src.scheduler.runner
 | `python -m src.pipeline.train [--symbol S]` | Train per symbol, comparison table, per-symbol naive gate, persist |
 | `python -m src.pipeline.predict_eod [--symbol S]` | Produce + log next-day forecasts & signals (FR-12) |
 | `python -m src.pipeline.backfill_actuals` | Fill matured prediction actuals (FR-12) |
+| `python -m src.pipeline.qa_predictions [--symbol S] [--json]` | QA gate: independently re-verify logged-prediction accuracy vs realized prices; exits non-zero on FAIL (FR-12) |
 | `python -m src.scheduler.runner` | Background scheduler: 60s live + daily ingest (R-8) |
 
 ## Models & honest targets

@@ -29,10 +29,10 @@ def backfill_actuals(engine=None) -> int:
     with engine.begin() as conn:
         pending = conn.execute(
             text(
-                """SELECT p.id, p.target_date, p.predicted_close, p.predicted_pct,
+                """SELECT p.id, p.symbol, p.target_date, p.predicted_close, p.predicted_pct,
                           pr.close AS actual_close
                    FROM predictions p
-                   JOIN prices pr ON pr.date = p.target_date
+                   JOIN prices pr ON pr.date = p.target_date AND pr.symbol = p.symbol
                    WHERE p.actual_close IS NULL"""
             )
         ).mappings().all()
@@ -44,8 +44,9 @@ def backfill_actuals(engine=None) -> int:
 
             # Realized direction vs the close the day before target_date.
             prev_close = conn.execute(
-                text("SELECT close FROM prices WHERE date < :d ORDER BY date DESC LIMIT 1"),
-                {"d": row["target_date"]},
+                text("SELECT close FROM prices WHERE symbol = :sym AND date < :d "
+                     "ORDER BY date DESC LIMIT 1"),
+                {"sym": row["symbol"], "d": row["target_date"]},
             ).scalar_one_or_none()
 
             correct = None

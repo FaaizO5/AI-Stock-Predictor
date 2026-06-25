@@ -120,3 +120,13 @@ models:
 evaluation:
   dir_acc_leakage_alarm: 0.68   # > this on unseen data signals leakage
   significance_alpha: 0.05
+  # Prediction-QA gate (src.pipeline.qa_predictions) — verifies logged forecasts
+  # against realized prices and the honest target bands (README "Models & honest targets").
+  qa:
+    dir_acc_target: 0.55     # honest lower bound of the directional-accuracy band
+    dir_acc_floor: 0.50      # at/below this the model is no better than chance -> FAIL
+    mape_target: 6.0         # honest upper bound (%) of the MAPE band
+    mape_ceiling: 15.0       # above this MAPE is unacceptable -> FAIL
+    min_matured: 10          # need this many matured predictions before judging a symbol
+    abs_error_tol: 0.01      # |stored abs_error - recomputed| tolerance (price units)
+    pct_tol: 0.0001          # |stored predicted_pct - (predicted_close/prev_close - 1)| tolerance (fraction)
