@@ -2,6 +2,18 @@
 
 ## AI-Driven Market Forecasting: Web Scraping PSX with GANs Model
 
+> **⚠️ Design Update — 2026-07-06.** This spec describes the original multi-model
+> (LSTM → TimeGAN, compared against naive/ARIMA) design, retained as design history.
+> The delivered system serves a **single model — ARIMA** — because it was the most
+> accurate on average across the universe; the LSTM/TimeGAN did not beat it and were
+> removed. The comparison remains a thesis *finding* (the simple model won). Scope was
+> also expanded from a 12-stock pilot to the **full 100 KSE-100 constituents** (real PSX
+> DataPortal data), and the dashboard gained honesty features: **confidence ranges**,
+> **per-stock trust badges that hide signals when the model is no better than chance**,
+> **sector filter/search/sort**, and a **data-freshness** indicator. Honest headline
+> result: next-day directional accuracy is near chance on most stocks (~15 of 101 within
+> the honest 55–62% band), surfaced transparently rather than hidden.
+
 | Field | Detail |
 |---|---|
 | **Project Title** | AI-Driven Market Forecasting: Web Scraping PSX with GANs Model |

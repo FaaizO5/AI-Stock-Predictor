@@ -6,6 +6,32 @@
 > Build phase-by-phase against the roadmap in §7. This document is an implementation blueprint —
 > no application code is written until a phase is started.
 
+---
+
+## ⚠️ Design Update — 2026-07-06 (supersedes the multi-model sections below)
+
+The sections that follow describe the **original** naive / ARIMA / LSTM / TimeGAN
+comparison design and are retained as design history. The delivered system differs:
+
+- **Single served model: ARIMA.** Empirically, across the full universe ARIMA had the
+  **highest average directional accuracy** (~51% vs LSTM ~48%, naive ~47%). The LSTM and
+  TimeGAN did not beat it while adding a heavy TensorFlow dependency, so `naive.py`,
+  `lstm.py`, and `timegan.py` were removed and the pipeline now trains/serves ARIMA only.
+  The model-comparison stays in the thesis as a *finding* (the simple statistical model
+  won); it is no longer part of the running app.
+- **Universe scaled 12 → 100.** The pilot was expanded to the **full KSE-100 constituents**,
+  loaded as genuine PSX DataPortal EOD history (`src/pipeline/load_history.py`).
+- **Honesty features added to the dashboard:** per-forecast **confidence ranges**
+  (predicted ± 1.28·RMSE), per-stock **trust badges** that **hide the Buy/Hold/Sell signal
+  when directional accuracy is below the honest target**, a **sector filter + search + sort**
+  on the market page, and a **data-freshness** indicator.
+- **Honest finding, reported openly:** next-day directional accuracy is near chance on most
+  stocks — only ~15 of 101 land inside the honest 55–62% band. This is surfaced in the UI
+  (hidden signals) rather than hidden, and verified by the prediction-QA gate
+  (`src/pipeline/qa_predictions.py`).
+
+---
+
 **Design decisions locked in:**
 - **TimeGAN** — implemented from scratch in Keras (Yoon et al. 5-network design) on a single
   TensorFlow 2.15 stack; avoids `ydata-synthetic`'s old-TF lock-in and maximizes thesis novelty.

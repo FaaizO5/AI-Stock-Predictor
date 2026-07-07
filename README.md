@@ -75,19 +75,22 @@ python -m src.scheduler.runner
 | `python -m src.pipeline.ingest_daily` | Scrape + append latest trading day for every symbol (FR-2) |
 | `python -m src.pipeline.poll_live` | Poll one live quote per symbol (FR-3) |
 | `python -m src.pipeline.build_features` | Build per-symbol indicator + window features (FR-5/6) |
-| `python -m src.pipeline.train [--symbol S]` | Train per symbol, comparison table, per-symbol naive gate, persist |
+| `python -m src.pipeline.train [--symbol S]` | Train + evaluate ARIMA per symbol, log metrics, persist forecast/backtest |
 | `python -m src.pipeline.predict_eod [--symbol S]` | Produce + log next-day forecasts & signals (FR-12) |
 | `python -m src.pipeline.backfill_actuals` | Fill matured prediction actuals (FR-12) |
 | `python -m src.pipeline.qa_predictions [--symbol S] [--json]` | QA gate: independently re-verify logged-prediction accuracy vs realized prices; exits non-zero on FAIL (FR-12) |
 | `python -m src.scheduler.runner` | Background scheduler: 60s live + daily ingest (R-8) |
 
-## Models & honest targets
-**One set of models per stock** (naive, ARIMA, LSTM; TimeGAN on Colab). LSTM-first,
-GAN-second. Per symbol, the **champion** (highest directional accuracy that beats
-naive) drives that stock's dashboard forecast/signal/backtest, and the naive gate is
-evaluated **per symbol**. Targets: **55–62%** directional accuracy, **4–6% MAPE**;
-**>68% on unseen data signals leakage**. TimeGAN is the research contribution — the
-*comparison* is the thesis point, whether or not it wins.
+## Model & honest targets
+**One model per stock: ARIMA** (statsmodels), re-fit per symbol with its (p,d,q)
+order chosen by a small AIC grid search. It drives that stock's dashboard
+forecast/signal/backtest. ARIMA was selected because it was the **most accurate on
+average** across the universe on directional accuracy. Targets: **55–62%**
+directional accuracy, **4–6% MAPE**; **>68% on unseen data signals leakage**.
+
+> **History note:** earlier builds trained a naive baseline, an LSTM, and a TimeGAN
+> and served the per-symbol *champion*. That multi-model comparison was removed in
+> favour of a single served model (ARIMA).
 
 > **Scope note:** the original FSD scoped the KSE-100 *index only* (individual
 > stocks were out of scope). This build extends it to **per-company** prediction
@@ -98,8 +101,9 @@ evaluated **per symbol**. Targets: **55–62%** directional accuracy, **4–6% M
 pytest -q
 ```
 Covers the validation guard, indicators, the **leakage check** (scaler/window/
-target), the **naive-baseline gate** logic, metrics + significance, signal
-thresholds, backtest math, auth (bcrypt), and the scrapers (offline fixtures).
+target), the **prediction-QA gate** (independent recompute of logged forecasts),
+metrics + significance, signal thresholds, backtest math, auth (bcrypt), and the
+scrapers (offline fixtures).
 
 ## Deployment
 - **Local**: full system — scheduler (true 60s live) + DB + dashboard.
