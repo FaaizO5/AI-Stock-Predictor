@@ -87,8 +87,10 @@ def require_login(st) -> dict:
     if "user" in st.session_state and st.session_state["user"]:
         return st.session_state["user"]
 
-    st.title("PSX KSE-100 Forecasting — Sign in")
-    st.caption("Academic forecasting tool. Not financial advice.")
+    from _theme import apply_theme, brand_header  # local import avoids import cycles
+    apply_theme(st)
+    brand_header(st)
+    st.caption("Sign in to view KSE-100 forecasts. Academic tool — not financial advice.")
     tab_login, tab_register = st.tabs(["Log in", "Register"])
 
     with tab_login:

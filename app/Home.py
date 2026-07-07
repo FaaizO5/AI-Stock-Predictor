@@ -1,70 +1,176 @@
-"""Dashboard home — Binance-style market overview (FR-10).
+"""Dashboard home — modern market overview (FR-10, FR-16..FR-20).
 
-Shows the KSE-100 index card plus a sortable table of every stock in the universe
-with its last close, next-day predicted % and Buy/Hold/Sell signal. Selecting a
-stock jumps to the Stock Detail page. Read-only: all values come from the DB via
-``src.db.repository``; the app never scrapes or trains.
+Brand hero + KSE-100 index card, a watchlist with a signal alert, a top-movers
+strip, then a searchable, sector-filterable grid of glass stock cards. Each card
+shows a genuine next-day forecast RANGE (ARIMA prediction interval), a signal that
+is HIDDEN when the model is no better than chance, and a trust badge. Read-only.
 """
 from __future__ import annotations
 
+import html
+
 import _bootstrap  # noqa: F401  (sys.path + DISCLAIMER)
+import pandas as pd
 import streamlit as st
 
 from _bootstrap import DISCLAIMER
+from _theme import apply_theme, brand_header, theme_toggle
 from app.auth import logout_button, require_login
-from src.db.repository import read_market_overview
+from src.db.repository import read_market_overview, read_watchlist, set_watchlist
+from src.evaluation.trust import resolve_band, trust_level
 
-st.set_page_config(page_title="PSX Stock Forecast", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Sarmaya — PSX Forecasts", page_icon="📈", layout="wide")
 
 user = require_login(st)
+apply_theme(st)
+theme_toggle(st)
 logout_button(st)
-
-st.title("📈 PSX Market — Forecasts & Signals")
-st.caption(DISCLAIMER)
 st.sidebar.success(f"Signed in as {user['username']}")
+
+brand_header(st)
+st.caption(DISCLAIMER)
 
 overview = read_market_overview()
 if overview.empty:
-    st.warning("No data yet. Run `python -m src.pipeline.load_bulk` then "
+    st.warning("No data yet. Run `python -m src.pipeline.load_history` then "
                "`python -m src.pipeline.predict_eod`.")
     st.stop()
 
 index_row = overview[overview["is_index"] == 1]
 stocks = overview[overview["is_index"] == 0].copy()
 
-# --- index overview card -----------------------------------------------------
+_PILL = {"Buy": "sx-buy", "Sell": "sx-sell", "Hold": "sx-hold"}
+
+
+def _signal_html(signal, show):
+    if not show:
+        return '<span class="sx-pill sx-hidden">🔒 hidden</span>'
+    return f'<span class="sx-pill {_PILL.get(signal, "sx-hidden")}">{signal or "—"}</span>'
+
+
+def _delta_html(pct):
+    if pct is None:
+        return '<span class="sx-dot">—</span>'
+    cls = "sx-up" if pct >= 0 else "sx-dn"
+    return f'<span class="{cls}" style="font-weight:600">{pct*100:+.2f}%</span>'
+
+
+def _card(r) -> str:
+    t = trust_level(r["dir_acc"], r["p_value"])
+    lo, hi = resolve_band(r.get("predicted_low"), r.get("predicted_high"),
+                          r["predicted_close"], r["rmse"])
+    band = (f"{lo:,.2f} – {hi:,.2f}" if lo is not None
+            else (f"{r['predicted_close']:,.2f}" if r["predicted_close"] is not None else "—"))
+    return (
+        f'<div class="sx-card"><div class="sx-row">'
+        f'<div><div class="sx-sym">{r["symbol"]}</div>'
+        f'<div class="sx-nm">{html.escape(str(r["name"]))}</div></div>'
+        f'<span class="sx-sector">{html.escape(str(r["sector"] or "—"))}</span></div>'
+        f'<div style="margin:12px 0 10px"><div class="sx-range">{band}</div>'
+        f'<div class="sx-dot">next-day range &nbsp; {_delta_html(r["predicted_pct"])}</div></div>'
+        f'<div class="sx-row">{_signal_html(r["signal"], t.show_signal)}'
+        f'<span class="sx-dot">{t.emoji} {t.label}</span></div></div>'
+    )
+
+
+def _grid(df) -> str:
+    return f'<div class="sx-grid">{"".join(_card(r) for _, r in df.iterrows())}</div>'
+
+
+def _shows(r) -> bool:
+    return trust_level(r["dir_acc"], r["p_value"]).show_signal
+
+
+# --- data freshness ----------------------------------------------------------
+latest = overview["last_date"].dropna().max() if "last_date" in overview else None
+if latest:
+    gap = (pd.Timestamp.utcnow().normalize().tz_localize(None) - pd.to_datetime(latest)).days
+    if gap > 4:
+        st.warning(f"⚠️ Prices are **{gap} days old** (as of {latest}). "
+                   "Run `python -m src.pipeline.ingest_daily` to refresh.")
+    else:
+        st.caption(f"🟢 Live data · current as of **{latest}**")
+
+# --- index hero --------------------------------------------------------------
 if not index_row.empty:
     r = index_row.iloc[0]
-    c1, c2, c3 = st.columns(3)
-    c1.metric(f"{r['name']} ({r['symbol']})",
-              f"{r['last_close']:,.0f}" if r["last_close"] else "—")
-    if r["predicted_pct"] is not None:
-        c2.metric("Next-day forecast", f"{r['predicted_close']:,.0f}",
-                  f"{r['predicted_pct']*100:+.2f}%")
-        c3.metric("Signal", r["signal"] or "—")
+    lo, hi = resolve_band(r.get("predicted_low"), r.get("predicted_high"),
+                          r["predicted_close"], r["rmse"])
+    t = trust_level(r["dir_acc"], r["p_value"])
+    band = f"{lo:,.0f} – {hi:,.0f}" if lo is not None else (
+        f"{r['predicted_close']:,.0f}" if r["predicted_close"] is not None else "—")
+    st.markdown(
+        f'<div class="sx-hero"><div class="sx-row">'
+        f'<div><div class="sx-dot">{html.escape(str(r["name"]))} · {r["symbol"]}</div>'
+        f'<div class="lvl">{r["last_close"]:,.0f}</div>'
+        f'<div class="sx-dot">Next-day range <b style="color:var(--text)">{band}</b> '
+        f'&nbsp; {_delta_html(r["predicted_pct"])}</div></div>'
+        f'<div style="text-align:right">{_signal_html(r["signal"], t.show_signal)}'
+        f'<div class="sx-dot" style="margin-top:8px">{t.emoji} {t.label}</div></div>'
+        f'</div></div>',
+        unsafe_allow_html=True,
+    )
 
-st.divider()
-st.subheader("Stocks")
+# --- watchlist (per user) + signal alert -------------------------------------
+all_syms = stocks["symbol"].tolist()
+current_watch = read_watchlist(user["username"])
+with st.expander("⭐ Your watchlist", expanded=bool(current_watch)):
+    picked = st.multiselect("Star symbols to track", options=all_syms,
+                            default=[s for s in current_watch if s in all_syms])
+    if set(picked) != set(current_watch):
+        set_watchlist(user["username"], picked)
+        current_watch = picked
 
-# --- helpers for display -----------------------------------------------------
-def _fmt_signal(s: str | None) -> str:
-    return {"Buy": "🟢 Buy", "Hold": "🟡 Hold", "Sell": "🔴 Sell"}.get(s, "—")
+if current_watch:
+    watched = stocks[stocks["symbol"].isin(current_watch)]
+    active = [r["symbol"] for _, r in watched.iterrows()
+              if _shows(r) and r["signal"] in ("Buy", "Sell")]
+    if active:
+        st.success(f"🔔 **{len(active)}** of your watchlist have an active signal today: "
+                   + ", ".join(active))
+    st.markdown(_grid(watched), unsafe_allow_html=True)
 
+# --- top movers (trusted only) -----------------------------------------------
+trusted = stocks[stocks.apply(_shows, axis=1)].dropna(subset=["predicted_pct"])
+if not trusted.empty:
+    st.markdown("### Top movers · trusted signals only")
+    gainers = trusted.sort_values("predicted_pct", ascending=False).head(3)
+    losers = trusted.sort_values("predicted_pct", ascending=True).head(3)
+    movers = pd.concat([gainers, losers]).drop_duplicates(subset=["symbol"])
+    st.markdown(_grid(movers), unsafe_allow_html=True)
 
-if stocks.empty:
-    st.info("No stocks loaded. Check the universe in config.yaml.")
+# --- all stocks: search / sector / sort --------------------------------------
+st.markdown("### All stocks")
+sectors = sorted(s for s in stocks["sector"].dropna().unique())
+c = st.columns([2, 2, 2])
+query = c[0].text_input("🔎 Search", placeholder="symbol or name").strip().lower()
+picked_sec = c[1].multiselect("Sector", sectors, default=[])
+sort_by = c[2].selectbox("Sort by", ["Forecast Δ (high→low)", "Forecast Δ (low→high)",
+                                     "Accuracy (high→low)", "Name (A→Z)"])
+
+view = stocks
+if query:
+    view = view[view["symbol"].str.lower().str.contains(query)
+                | view["name"].str.lower().str.contains(query)]
+if picked_sec:
+    view = view[view["sector"].isin(picked_sec)]
+view = view.copy()
+if sort_by.startswith("Forecast Δ (high"):
+    view = view.sort_values("predicted_pct", ascending=False, na_position="last")
+elif sort_by.startswith("Forecast Δ (low"):
+    view = view.sort_values("predicted_pct", ascending=True, na_position="last")
+elif sort_by.startswith("Accuracy"):
+    view = view.sort_values("dir_acc", ascending=False, na_position="last")
 else:
-    disp = stocks.copy()
-    disp["pred_%"] = disp["predicted_pct"].map(
-        lambda v: f"{v*100:+.2f}%" if v is not None else "—")
-    disp["signal"] = disp["signal"].map(_fmt_signal)
-    disp["last_close"] = disp["last_close"].map(
-        lambda v: f"{v:,.2f}" if v is not None else "—")
-    disp = disp.rename(columns={"symbol": "Symbol", "name": "Name",
-                                "last_close": "Last", "pred_%": "Pred Δ",
-                                "signal": "Signal", "model": "Model"})
-    st.dataframe(disp[["Symbol", "Name", "Last", "Pred Δ", "Signal", "Model"]],
-                 use_container_width=True, hide_index=True)
+    view = view.sort_values("name")
 
-    st.caption("Open the **Stock Detail** page (sidebar) to see a company's chart, "
-               "forecast, accuracy, and backtest.")
+shown = int(view.apply(_shows, axis=1).sum())
+st.caption(f"Showing **{len(view)}** of {len(stocks)} stocks · "
+           f"**{shown}** with a trusted signal, {len(view)-shown} hidden as coin-flips.")
+if view.empty:
+    st.info("No stocks match your search/filter.")
+else:
+    st.markdown(_grid(view), unsafe_allow_html=True)
+    st.caption("Signals are **hidden** where the model is no better than the honest "
+               "accuracy target. Open **Stock Detail** for a company's chart, range, "
+               "accuracy, and backtest.")
