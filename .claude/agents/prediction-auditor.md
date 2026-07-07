@@ -42,7 +42,7 @@ same symbol), model output `predicted_close`, and realized `actual_close`:
 - `MAPE` and `directional_accuracy` per `src/evaluation/metrics.py`
 
 The model's raw `predicted_close` is the **only** value not reproducible without
-retraining (it comes from the LSTM/ARIMA champion). Everything stacked on top of it is
+retraining (it comes from the ARIMA model the app serves). Everything stacked on top of it is
 deterministic and you can verify it exactly.
 
 ## Procedure

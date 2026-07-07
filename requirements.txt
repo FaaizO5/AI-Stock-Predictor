@@ -1,8 +1,6 @@
 # Full local pipeline + training (CPU). Superset of the dashboard deps.
-# Python 3.11 (TensorFlow 2.15 has no 3.12+/3.14 wheels).
 -r requirements-app.txt
 
-tensorflow==2.15.0
 scikit-learn==1.4.2
 scipy==1.17.1
 statsmodels==0.14.2

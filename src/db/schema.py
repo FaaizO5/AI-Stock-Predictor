@@ -19,7 +19,8 @@ DDL_STATEMENTS: list[str] = [
         symbol   TEXT PRIMARY KEY,
         name     TEXT,
         is_index INTEGER DEFAULT 0,
-        active   INTEGER DEFAULT 1
+        active   INTEGER DEFAULT 1,
+        sector   TEXT
     )
     """,
     # Layer 1/2 OHLCV — canonical per-symbol price history. (symbol, date) is unique.
@@ -88,6 +89,8 @@ DDL_STATEMENTS: list[str] = [
         model_version     TEXT,
         predicted_close   REAL,
         predicted_pct     REAL,
+        predicted_low     REAL,
+        predicted_high    REAL,
         signal            TEXT,
         actual_close      REAL,
         abs_error         REAL,
@@ -141,6 +144,16 @@ DDL_STATEMENTS: list[str] = [
         created_at    TEXT
     )
     """,
+    # Per-user watchlist (starred symbols).
+    """
+    CREATE TABLE IF NOT EXISTS watchlist (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        username   TEXT NOT NULL,
+        symbol     TEXT NOT NULL,
+        created_at TEXT,
+        UNIQUE (username, symbol)
+    )
+    """,
     # Ingest audit trail.
     """
     CREATE TABLE IF NOT EXISTS ingestion_log (
@@ -167,7 +180,8 @@ DDL_STATEMENTS: list[str] = [
 
 TABLE_NAMES = [
     "symbols", "prices", "live_quotes", "news", "sentiment", "predictions",
-    "model_metrics", "backtests", "users", "ingestion_log", "validation_rejects",
+    "model_metrics", "backtests", "users", "watchlist", "ingestion_log",
+    "validation_rejects",
 ]
 
 
@@ -177,8 +191,22 @@ def init_db(engine: Engine | None = None) -> Engine:
     with engine.begin() as conn:
         for stmt in DDL_STATEMENTS:
             conn.execute(text(stmt))
+        _migrate(conn)
         _seed_symbols(conn)
     return engine
+
+
+def _migrate(conn) -> None:
+    """Additive, idempotent column migrations for databases created by an older
+    schema. New columns only — never drops or rewrites existing data."""
+    cols = {row[1] for row in conn.execute(text("PRAGMA table_info(symbols)"))}
+    if "sector" not in cols:
+        conn.execute(text("ALTER TABLE symbols ADD COLUMN sector TEXT"))
+
+    pcols = {row[1] for row in conn.execute(text("PRAGMA table_info(predictions)"))}
+    for col in ("predicted_low", "predicted_high"):
+        if col not in pcols:
+            conn.execute(text(f"ALTER TABLE predictions ADD COLUMN {col} REAL"))
 
 
 def _seed_symbols(conn) -> None:

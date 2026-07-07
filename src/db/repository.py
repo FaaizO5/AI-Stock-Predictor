@@ -75,10 +75,27 @@ def read_symbols(active_only: bool = True, include_index: bool = True,
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     with engine.connect() as conn:
         return pd.read_sql(
-            text(f"SELECT symbol, name, is_index, active FROM symbols{where} "
+            text(f"SELECT symbol, name, is_index, active, sector FROM symbols{where} "
                  "ORDER BY is_index DESC, symbol"),
             conn,
         )
+
+
+def upsert_sectors(sector_by_symbol: Mapping[str, str], engine: Engine | None = None) -> int:
+    """Set the ``sector`` for known symbols (used by the market-page sector filter).
+    Only updates existing rows; unknown symbols are ignored. Returns rows touched."""
+    engine = get_ready_engine(engine)
+    touched = 0
+    with engine.begin() as conn:
+        for sym, sector in sector_by_symbol.items():
+            if not sector:
+                continue
+            res = conn.execute(
+                text("UPDATE symbols SET sector = :sec WHERE symbol = :s"),
+                {"sec": sector, "s": sym},
+            )
+            touched += res.rowcount or 0
+    return touched
 
 
 # --- prices (Layer 1/2) -------------------------------------------------------
@@ -288,14 +305,17 @@ def insert_predictions(records: Iterable[Mapping[str, Any]], engine: Engine | No
             text(
                 """INSERT OR REPLACE INTO predictions
                    (symbol, predicted_at, target_date, model_name, model_version,
-                    predicted_close, predicted_pct, signal, actual_close, abs_error, correct_direction)
+                    predicted_close, predicted_pct, predicted_low, predicted_high,
+                    signal, actual_close, abs_error, correct_direction)
                    VALUES (:symbol, :predicted_at, :target_date, :model_name, :model_version,
-                           :predicted_close, :predicted_pct, :signal, :actual_close, :abs_error, :correct_direction)"""
+                           :predicted_close, :predicted_pct, :predicted_low, :predicted_high,
+                           :signal, :actual_close, :abs_error, :correct_direction)"""
             ),
             [{"symbol": _sym(r.get("symbol")), "predicted_at": r.get("predicted_at", ts),
               "target_date": r.get("target_date"), "model_name": r.get("model_name"),
               "model_version": r.get("model_version"), "predicted_close": r.get("predicted_close"),
-              "predicted_pct": r.get("predicted_pct"), "signal": r.get("signal"),
+              "predicted_pct": r.get("predicted_pct"), "predicted_low": r.get("predicted_low"),
+              "predicted_high": r.get("predicted_high"), "signal": r.get("signal"),
               "actual_close": r.get("actual_close"), "abs_error": r.get("abs_error"),
               "correct_direction": r.get("correct_direction")} for r in records],
         )
@@ -310,8 +330,9 @@ def read_predictions(symbol: str | None = None, engine: Engine | None = None) ->
     with engine.connect() as conn:
         return pd.read_sql(
             text("SELECT symbol, predicted_at, target_date, model_name, model_version, "
-                 "predicted_close, predicted_pct, signal, actual_close, abs_error, "
-                 f"correct_direction FROM predictions{where} ORDER BY target_date"),
+                 "predicted_close, predicted_pct, predicted_low, predicted_high, signal, "
+                 f"actual_close, abs_error, correct_direction FROM predictions{where} "
+                 "ORDER BY target_date"),
             conn, params=params,
         )
 
@@ -351,7 +372,9 @@ def read_backtests(symbol: str | None = None, engine: Engine | None = None) -> p
 def read_market_overview(engine: Engine | None = None) -> pd.DataFrame:
     """One row per active symbol: latest close + latest forecast (the Binance-style
     market list). Combines the most recent price with the pending (actual NULL)
-    forecast prediction for each symbol."""
+    forecast prediction, the symbol's sector, and its latest evaluation metrics
+    (directional accuracy + RMSE) so the UI can show a trust badge and a confidence
+    band without a second query."""
     engine = get_ready_engine(engine)
     syms = read_symbols(active_only=True, include_index=True, engine=engine)
     rows = []
@@ -362,19 +385,74 @@ def read_market_overview(engine: Engine | None = None) -> pd.DataFrame:
                 text("SELECT date, close FROM prices WHERE symbol=:s ORDER BY date DESC LIMIT 1"),
                 {"s": sym}).mappings().first()
             fc = conn.execute(
-                text("SELECT predicted_close, predicted_pct, signal, model_name FROM predictions "
+                text("SELECT predicted_close, predicted_pct, predicted_low, predicted_high, "
+                     "signal, model_name FROM predictions "
                      "WHERE symbol=:s AND actual_close IS NULL ORDER BY target_date DESC LIMIT 1"),
+                {"s": sym}).mappings().first()
+            met = conn.execute(
+                text("SELECT dir_acc, rmse, mape, p_value FROM model_metrics WHERE symbol=:s "
+                     "ORDER BY created_at DESC LIMIT 1"),
                 {"s": sym}).mappings().first()
             rows.append({
                 "symbol": sym, "name": s["name"], "is_index": int(s["is_index"]),
+                "sector": s.get("sector"),
                 "last_close": last["close"] if last else None,
                 "last_date": last["date"] if last else None,
                 "predicted_close": fc["predicted_close"] if fc else None,
                 "predicted_pct": fc["predicted_pct"] if fc else None,
+                "predicted_low": fc["predicted_low"] if fc else None,
+                "predicted_high": fc["predicted_high"] if fc else None,
                 "signal": fc["signal"] if fc else None,
                 "model": fc["model_name"] if fc else None,
+                "dir_acc": met["dir_acc"] if met else None,
+                "rmse": met["rmse"] if met else None,
+                "mape": met["mape"] if met else None,
+                "p_value": met["p_value"] if met else None,
             })
     return pd.DataFrame(rows)
+
+
+def read_matured_predictions(limit: int | None = None, engine: Engine | None = None) -> pd.DataFrame:
+    """All matured forecasts (have a realized actual) across the universe, newest
+    first — the live track record of how past calls actually did (FR-12)."""
+    engine = get_ready_engine(engine)
+    lim = f" LIMIT {int(limit)}" if limit else ""
+    with engine.connect() as conn:
+        return pd.read_sql(
+            text("SELECT symbol, target_date, predicted_close, predicted_pct, signal, "
+                 "actual_close, abs_error, correct_direction FROM predictions "
+                 f"WHERE actual_close IS NOT NULL ORDER BY target_date DESC{lim}"),
+            conn,
+        )
+
+
+# --- watchlist (per user) -----------------------------------------------------
+
+def read_watchlist(username: str, engine: Engine | None = None) -> list[str]:
+    """Symbols the user has starred, in insertion order."""
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT symbol FROM watchlist WHERE username=:u ORDER BY id"),
+            {"u": username},
+        ).all()
+    return [r[0] for r in rows]
+
+
+def set_watchlist(username: str, symbols: Iterable[str], engine: Engine | None = None) -> int:
+    """Replace a user's watchlist with ``symbols``. Returns the new count."""
+    engine = get_ready_engine(engine)
+    symbols = list(dict.fromkeys(symbols))  # de-dupe, keep order
+    ts = _utcnow()
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM watchlist WHERE username=:u"), {"u": username})
+        for sym in symbols:
+            conn.execute(
+                text("INSERT OR IGNORE INTO watchlist (username, symbol, created_at) "
+                     "VALUES (:u, :s, :t)"),
+                {"u": username, "s": sym, "t": ts},
+            )
+    return len(symbols)
 
 
 # --- audit / rejects (FR-13) --------------------------------------------------

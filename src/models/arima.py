@@ -57,6 +57,34 @@ class ARIMAPredictor(Predictor):
                         continue
         return best_order
 
+    def forecast_interval(self, closes: np.ndarray, alpha: float = 0.2
+                          ) -> tuple[float, float, float]:
+        """Next-day forecast as ``(mean, low, high)`` — a GENUINE ARIMA prediction
+        interval (default ``alpha=0.2`` → 80% band), not an empirical ±RMSE guess.
+
+        Fits the selected order on the (bounded) close history and reads the interval
+        straight from statsmodels. Degrades to a persistence point with a returns-std
+        band if estimation fails, so the caller always gets a usable triple.
+        """
+        from statsmodels.tsa.arima.model import ARIMA
+
+        series = np.asarray(closes, dtype=float).ravel()
+        series = series[-self.max_train_points:]
+        try:
+            res = ARIMA(series, order=self.order).fit()
+            fc = res.get_forecast(1)
+            mean = float(np.asarray(fc.predicted_mean).ravel()[0])
+            ci = np.asarray(fc.conf_int(alpha=alpha), dtype=float).ravel()
+            low, high = float(ci[0]), float(ci[1])
+            if not all(np.isfinite(v) for v in (mean, low, high)):
+                raise ValueError("non-finite forecast")
+            return (mean, min(low, high), max(low, high))
+        except Exception:  # noqa: BLE001 - robust fallback
+            last = float(series[-1])
+            std = float(np.std(np.diff(series[-60:]))) if len(series) > 4 else 0.0
+            z = 1.2816  # ~80% band
+            return last, last - z * std, last + z * std
+
     def predict(self, X: np.ndarray) -> np.ndarray:
         from statsmodels.tsa.arima.model import ARIMA
 

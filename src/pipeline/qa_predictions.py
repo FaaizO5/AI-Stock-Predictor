@@ -114,6 +114,7 @@ def _qa_cfg() -> dict:
         "min_matured": int(qa.get("min_matured", 10)),
         "abs_error_tol": float(qa.get("abs_error_tol", 0.01)),
         "pct_tol": float(qa.get("pct_tol", 1e-4)),
+        "dir_flat_tol": float(qa.get("dir_flat_tol", 1e-6)),
     }
 
 
@@ -286,7 +287,14 @@ def qa_symbol(symbol: str, preds: pd.DataFrame, conn, th: dict) -> SymbolReport:
         {"n_mismatch": abs_mismatch},
     ))
 
-    actual_dir = np.sign(anchored["actual_close"].to_numpy() - anchored["prev_close"].to_numpy())
+    prev = anchored["prev_close"].to_numpy()
+    move = anchored["actual_close"].to_numpy() - prev
+    actual_dir = np.sign(move)
+    # Flat day: a move below a tiny relative tolerance is float-precision noise, not a
+    # real direction. Generation compares bit-identical float32s and calls a flat day
+    # "up"; match that here so a zero-move close (actual == prev within float rounding)
+    # never registers as a false integrity mismatch.
+    actual_dir[np.abs(move) <= np.abs(prev) * th["dir_flat_tol"]] = 1
     pred_dir = np.sign(anchored["predicted_pct"].to_numpy())
     actual_dir[actual_dir == 0] = 1
     pred_dir[pred_dir == 0] = 1

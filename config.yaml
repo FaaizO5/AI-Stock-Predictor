@@ -11,25 +11,112 @@ project:
 universe:
   index_symbol: "KSE100"
   pilot:
-    - { symbol: "OGDC",  name: "Oil & Gas Development Co" }
-    - { symbol: "HBL",   name: "Habib Bank" }
-    - { symbol: "LUCK",  name: "Lucky Cement" }
-    - { symbol: "ENGRO", name: "Engro Corporation" }
-    - { symbol: "PSO",   name: "Pakistan State Oil" }
-    - { symbol: "MCB",   name: "MCB Bank" }
-    - { symbol: "UBL",   name: "United Bank" }
-    - { symbol: "FFC",   name: "Fauji Fertilizer" }
-    - { symbol: "PPL",   name: "Pakistan Petroleum" }
-    - { symbol: "MARI",  name: "Mari Petroleum" }
-    - { symbol: "MEBL",  name: "Meezan Bank" }
-    - { symbol: "HUBC",  name: "Hub Power" }
+    - { symbol: "ABL", name: "Allied Bank Limited" }
+    - { symbol: "ABOT", name: "Abbott Laboratories (Pakistan) Limited" }
+    - { symbol: "AGP", name: "AGP Limited" }
+    - { symbol: "AHCL", name: "Arif Habib Corporation Limited" }
+    - { symbol: "AICL", name: "Adamjee Insurance Company Limited" }
+    - { symbol: "AIRLINK", name: "Air Link Communication Limited" }
+    - { symbol: "AKBL", name: "Askari Bank Limited" }
+    - { symbol: "APL", name: "Attock Petroleum Limited" }
+    - { symbol: "ATLH", name: "Atlas Honda Limited" }
+    - { symbol: "ATRL", name: "Attock Refinery Limited" }
+    - { symbol: "BAFL", name: "Bank Alfalah Limited" }
+    - { symbol: "BAHL", name: "Bank AL Habib Limited" }
+    - { symbol: "BNWM", name: "Bannu Woollen Mills Limited" }
+    - { symbol: "BOP", name: "The Bank of Punjab" }
+    - { symbol: "BWCL", name: "Bestway Cement Limited" }
+    - { symbol: "CHCC", name: "Cherat Cement Company Limited" }
+    - { symbol: "CNERGY", name: "Cnergyico PK  Limited" }
+    - { symbol: "COLG", name: "Colgate-Palmolive (Pakistan) Limited" }
+    - { symbol: "CPHL", name: "Citi Pharma Ltd." }
+    - { symbol: "DCR", name: "Dolmen City REIT" }
+    - { symbol: "DGKC", name: "D.G. Khan Cement Company Limited" }
+    - { symbol: "EFERT", name: "Engro Fertilizers Limited" }
+    - { symbol: "ENGROH", name: "Engro Holdings Limited" }
+    - { symbol: "FABL", name: "Faysal Bank Limited" }
+    - { symbol: "FATIMA", name: "Fatima Fertilizer Company Limited" }
+    - { symbol: "FCCL", name: "Fauji Cement Company Limited" }
+    - { symbol: "FFC", name: "Fauji Fertilizer Company Limited" }
+    - { symbol: "FFL", name: "Fauji Foods Limited" }
+    - { symbol: "FHAM", name: "First Habib Modaraba" }
+    - { symbol: "GADT", name: "Gadoon Textile Mills Limited" }
+    - { symbol: "GAL", name: "Ghandhara Automobiles Limited" }
+    - { symbol: "GHGL", name: "Ghani Glass Limited" }
+    - { symbol: "GHNI", name: "Ghandhara Industries Limited" }
+    - { symbol: "GLAXO", name: "GlaxoSmithKline Pakistan Limited" }
+    - { symbol: "HALEON", name: "Haleon Pakistan Limited" }
+    - { symbol: "HBL", name: "Habib Bank Limited" }
+    - { symbol: "HCAR", name: "Honda Atlas Cars (Pakistan) Limited" }
+    - { symbol: "HGFA", name: "HBL Growth Fund" }
+    - { symbol: "HINOON", name: "Highnoon Laboratories Limited" }
+    - { symbol: "HMB", name: "Habib Metropolitan Bank Limited" }
+    - { symbol: "HUBC", name: "The Hub Power Company Limited" }
+    - { symbol: "HUMNL", name: "Hum Network Limited" }
+    - { symbol: "IBFL", name: "Ibrahim Fibres Limited" }
+    - { symbol: "ILP", name: "Interloop Limited" }
+    - { symbol: "INDU", name: "Indus Motor Company Limited" }
+    - { symbol: "INIL", name: "International Industries Limited" }
+    - { symbol: "ISL", name: "International Steels Limited" }
+    - { symbol: "JDWS", name: "JDW Sugar Mills Limited" }
+    - { symbol: "JVDC", name: "Javedan Corporation Limited" }
+    - { symbol: "KAPCO", name: "Kot Addu Power Company Limited" }
+    - { symbol: "KEL", name: "K-Electric Limited" }
+    - { symbol: "KOHC", name: "Kohat Cement Company Limited" }
+    - { symbol: "KTML", name: "Kohinoor Textile Mills Limited" }
+    - { symbol: "LCI", name: "Lucky Core Industries Limited" }
+    - { symbol: "LOTCHEM", name: "Lotte Chemical Pakistan Limited" }
+    - { symbol: "LUCK", name: "Lucky Cement Limited" }
+    - { symbol: "MARI", name: "Mari Energies Limited" }
+    - { symbol: "MCB", name: "MCB Bank Limited" }
+    - { symbol: "MEBL", name: "Meezan Bank Limited" }
+    - { symbol: "MEHT", name: "Mehmood Textile Mills Limited" }
+    - { symbol: "MLCF", name: "Maple Leaf Cement Factory Limited" }
+    - { symbol: "MTL", name: "Millat Tractors Limited" }
+    - { symbol: "MUREB", name: "Murree Brewery Company Limited" }
+    - { symbol: "NATF", name: "National Foods Limited" }
+    - { symbol: "NBP", name: "National Bank of Pakistan" }
+    - { symbol: "NESTLE", name: "Nestle Pakistan Limited" }
+    - { symbol: "NML", name: "Nishat Mills Limited" }
+    - { symbol: "NPL", name: "Nishat Power Limited" }
+    - { symbol: "OGDC", name: "Oil & Gas Development Company Limited" }
+    - { symbol: "PABC", name: "Pakistan Aluminium Beverage Cans Limited" }
+    - { symbol: "PAEL", name: "Pak Elektron Limited" }
+    - { symbol: "PAKT", name: "Pakistan Tobacco Company Limited" }
+    - { symbol: "PGLC", name: "Pak-Gulf Leasing Company Limited" }
+    - { symbol: "PIBTL", name: "Pakistan International Bulk Terminal" }
+    - { symbol: "PIOC", name: "Pioneer Cement Limited" }
+    - { symbol: "PKGS", name: "Packages Limited" }
+    - { symbol: "POL", name: "Pakistan Oilfields Limited" }
+    - { symbol: "POWER", name: "Power Cement Limited" }
+    - { symbol: "PPL", name: "Pakistan Petroleum Limited" }
+    - { symbol: "PSEL", name: "Pakistan Services Limited" }
+    - { symbol: "PSO", name: "Pakistan State Oil Company Limited" }
+    - { symbol: "PSX", name: "Pakistan Stock Exchange Limited" }
+    - { symbol: "PTC", name: "Pakistan Telecommunication Company Ltd" }
+    - { symbol: "RMPL", name: "Rafhan Maize Products Company Limited" }
+    - { symbol: "SAZEW", name: "Sazgar Engineering Works Limited" }
+    - { symbol: "SCBPL", name: "Standard Chartered Bank (Pak) Ltd" }
+    - { symbol: "SEARL", name: "The Searle Company Limited" }
+    - { symbol: "SHFA", name: "Shifa International Hospitals Limited" }
+    - { symbol: "SNGP", name: "Sui Northern Gas Pipelines Limited" }
+    - { symbol: "SRVI", name: "Service Industries Limited" }
+    - { symbol: "SSGC", name: "Sui Southern Gas Company Limited" }
+    - { symbol: "SSOM", name: "S.S.Oil Mills Limited" }
+    - { symbol: "SYS", name: "Systems Limited" }
+    - { symbol: "TGL", name: "Tariq Glass Industries Limited" }
+    - { symbol: "THALL", name: "Thal Limited" }
+    - { symbol: "TPLRF1", name: "TPL REIT Fund I" }
+    - { symbol: "TRG", name: "TRG Pakistan Limited" }
+    - { symbol: "UBL", name: "United Bank Limited" }
+    - { symbol: "UPFL", name: "Unilever Pakistan Foods Limited" }
+    - { symbol: "YOUW", name: "Yousaf Weaving Mills Limited" }
   min_rows: 200          # skip symbols with fewer usable rows than this
 
 # Reproducibility (NFR-7)
 seeds:
   python: 42
   numpy: 42
-  tensorflow: 42
 
 # Data ingestion
 data:
@@ -98,23 +185,13 @@ backtest:
   risk_free_rate: 0.0       # for Sharpe (annualized externally)
   trading_days: 252
 
-# Model hyperparameters (§5)
+# Model (§5). The app serves a single model: ARIMA (statsmodels). Its (p,d,q)
+# order is chosen by a small AIC grid search per symbol at fit time, so there are
+# no static hyperparameters. (The earlier LSTM/TimeGAN comparison was removed —
+# ARIMA was the most accurate on average across the universe.)
 models:
-  lstm:
-    units: [64, 32]
-    dropout: 0.2
-    dense: 16
-    learning_rate: 0.001
-    batch_size: 32
-    epochs: 200
-    early_stopping_patience: 15
-    reduce_lr_patience: 7
-  timegan:
-    hidden_dim: 24
-    num_layers: 3
-    batch_size: 128
-    learning_rate: 0.001
-    iterations: 10000       # per training phase
+  arima:
+    max_train_points: 1500   # bound the rolling history used for one-step-ahead forecasts
 
 # Evaluation targets (§12.1) — honest ranges, used for sanity alarms
 evaluation:
@@ -130,3 +207,4 @@ evaluation:
     min_matured: 10          # need this many matured predictions before judging a symbol
     abs_error_tol: 0.01      # |stored abs_error - recomputed| tolerance (price units)
     pct_tol: 0.0001          # |stored predicted_pct - (predicted_close/prev_close - 1)| tolerance (fraction)
+    dir_flat_tol: 0.000001   # |actual-prev|/prev below this is a flat day (float-precision tie), not a direction

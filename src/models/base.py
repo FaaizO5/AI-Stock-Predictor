@@ -1,8 +1,9 @@
 """Shared model interface (§7.2).
 
-Every forecaster — naive, ARIMA, LSTM, TimeGAN — implements ``Predictor`` so the
-training pipeline, evaluation, and dashboard treat them uniformly (LSTM-first,
-GAN-second, all comparable on the same footing).
+The served forecaster (ARIMA) implements ``Predictor`` so the training pipeline,
+evaluation, and dashboard treat it through one uniform contract. The interface is
+intentionally model-agnostic so an alternative forecaster could be slotted in
+later without touching the pipeline.
 
 Contract
 --------
@@ -44,7 +45,6 @@ class Predictor(ABC):
 def last_close_from_window(X: np.ndarray, close_feature_index: int) -> np.ndarray:
     """Extract today's close (the last timestep's close feature) from each window.
 
-    Used by the naive baseline and by signal derivation: the predicted % change is
-    measured against this value.
+    Used by signal derivation: the predicted % change is measured against this value.
     """
     return X[:, -1, close_feature_index]

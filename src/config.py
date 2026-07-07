@@ -96,33 +96,20 @@ def turso_settings() -> dict[str, str | None]:
 def seed_everything(seed: int | None = None) -> int:
     """Seed all RNGs for reproducible runs (NFR-7).
 
-    Seeds Python ``random`` and NumPy always; seeds TensorFlow and enables op
-    determinism only if TensorFlow is importable (it is absent in the light
-    dashboard environment).
+    Seeds Python ``random`` and NumPy for reproducible splits, AIC search, and
+    backtests (NFR-7).
     """
     seeds = CONFIG.get("seeds", {})
     seed = seed if seed is not None else seeds.get("python", 42)
 
     random.seed(seed)
     os.environ["PYTHONHASHSEED"] = str(seed)
-    os.environ.setdefault("TF_DETERMINISTIC_OPS", "1")
 
     try:
         import numpy as np
 
         np.random.seed(seeds.get("numpy", seed))
     except Exception:  # pragma: no cover
-        pass
-
-    try:
-        import tensorflow as tf
-
-        tf.random.set_seed(seeds.get("tensorflow", seed))
-        try:
-            tf.config.experimental.enable_op_determinism()
-        except Exception:  # pragma: no cover - older TF
-            pass
-    except Exception:  # pragma: no cover - TF absent in app env
         pass
 
     return seed

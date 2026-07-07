@@ -121,6 +121,25 @@ def test_signal_inconsistent_with_pct_fails(tmp_path):
     assert report.status == "FAIL"
 
 
+def test_flat_day_is_not_a_direction_mismatch(tmp_path):
+    engine = _temp_engine(tmp_path)
+    # A zero-move day: actual close equals the previous close to float32 precision.
+    # Generation calls a flat day "up"; the QA recompute must not flip it to "down"
+    # on sub-cent rounding noise and report a false integrity FAIL.
+    insert_prices([{"date": "2026-03-02", "close": 590.04},
+                   {"date": "2026-03-03", "close": 590.0399780273438}],  # == 590.04 in float32
+                  symbol=SYM, engine=engine)
+    insert_predictions([{
+        "symbol": SYM, "target_date": "2026-03-03", "model_name": "arima",
+        "model_version": "v1", "predicted_close": 590.4, "predicted_pct": 0.0006,
+        "signal": "Hold", "actual_close": 590.0399780273438,
+        "abs_error": abs(590.0399780273438 - 590.4),
+        "correct_direction": 1,   # generation's flat-as-up
+    }], engine=engine)
+    report = run_qa(symbol=SYM, engine=engine)
+    assert _status(report, "direction_integrity") == "PASS"
+
+
 def test_null_forecasts_fail(tmp_path):
     engine = _temp_engine(tmp_path)
     _seed(engine, [True] * 12, null_forecast=True)

@@ -1,8 +1,6 @@
 {
-  "description": "Active model versions per task. Bumped when a retrained or Colab-trained artifact is committed.",
+  "description": "Active model. The app serves a single forecaster: ARIMA (statsmodels). It is re-fit at run time (no committed artifact); its (p,d,q) order is chosen by a small AIC grid search per symbol.",
   "active": {
-    "lstm_price_only": {"path": "models/lstm_price_only/model.keras", "trained": "local"},
-    "lstm_price_sentiment": {"path": "models/lstm_price_sentiment/model.keras", "trained": "local"},
-    "timegan_price_only": {"path": "models/timegan_price_only", "trained": "colab", "status": "pending"}
+    "arima": {"trained": "runtime", "selection": "AIC grid search per symbol"}
   }
 }
