@@ -15,9 +15,16 @@ import streamlit as st
 
 from _bootstrap import DISCLAIMER
 from _theme import apply_theme, brand_header, theme_toggle
-from app.auth import logout_button, require_login
+from app.auth import logout_button, require_login, set_user_email
 from src.db.repository import read_market_overview, read_watchlist, set_watchlist
 from src.evaluation.trust import resolve_band, trust_level
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _overview():
+    """Cache the (identical-for-everyone) market table for 5 min — avoids ~400 DB
+    queries on every rerun/user."""
+    return read_market_overview()
 
 st.set_page_config(page_title="Sarmaya — PSX Forecasts", page_icon="📈", layout="wide")
 
@@ -30,7 +37,7 @@ st.sidebar.success(f"Signed in as {user['username']}")
 brand_header(st)
 st.caption(DISCLAIMER)
 
-overview = read_market_overview()
+overview = _overview()
 if overview.empty:
     st.warning("No data yet. Run `python -m src.pipeline.load_history` then "
                "`python -m src.pipeline.predict_eod`.")
@@ -43,9 +50,12 @@ _PILL = {"Buy": "sx-buy", "Sell": "sx-sell", "Hold": "sx-hold"}
 
 
 def _signal_html(signal, show):
+    # Shape/glyph in addition to colour so signals are distinguishable without
+    # relying on green/red alone (colour-blind safe).
     if not show:
         return '<span class="sx-pill sx-hidden">🔒 hidden</span>'
-    return f'<span class="sx-pill {_PILL.get(signal, "sx-hidden")}">{signal or "—"}</span>'
+    icon = {"Buy": "▲", "Sell": "▼", "Hold": "—"}.get(signal, "")
+    return f'<span class="sx-pill {_PILL.get(signal, "sx-hidden")}">{icon} {signal or "—"}</span>'
 
 
 def _delta_html(pct):
@@ -68,8 +78,7 @@ def _card(r) -> str:
         f'<span class="sx-sector">{html.escape(str(r["sector"] or "—"))}</span></div>'
         f'<div style="margin:12px 0 10px"><div class="sx-range">{band}</div>'
         f'<div class="sx-dot">next-day range &nbsp; {_delta_html(r["predicted_pct"])}</div></div>'
-        f'<div class="sx-row">{_signal_html(r["signal"], t.show_signal)}'
-        f'<span class="sx-dot">{t.emoji} {t.label}</span></div></div>'
+        f'<div class="sx-row">{_signal_html(r["signal"], t.show_signal)}</div></div>'
     )
 
 
@@ -105,8 +114,7 @@ if not index_row.empty:
         f'<div class="lvl">{r["last_close"]:,.0f}</div>'
         f'<div class="sx-dot">Next-day range <b style="color:var(--text)">{band}</b> '
         f'&nbsp; {_delta_html(r["predicted_pct"])}</div></div>'
-        f'<div style="text-align:right">{_signal_html(r["signal"], t.show_signal)}'
-        f'<div class="sx-dot" style="margin-top:8px">{t.emoji} {t.label}</div></div>'
+        f'<div style="text-align:right">{_signal_html(r["signal"], t.show_signal)}</div>'
         f'</div></div>',
         unsafe_allow_html=True,
     )
@@ -120,6 +128,16 @@ with st.expander("⭐ Your watchlist", expanded=bool(current_watch)):
     if set(picked) != set(current_watch):
         set_watchlist(user["username"], picked)
         current_watch = picked
+
+with st.expander("🔔 Email alerts"):
+    st.caption("Get emailed when a watchlisted stock has a trusted Buy/Sell signal. "
+               "Emails are dispatched by the scheduled alert job "
+               "(`python -m src.pipeline.send_alerts`).")
+    email = st.text_input("Your email", value=user.get("email") or "", key="alert_email")
+    if st.button("Save email"):
+        set_user_email(user["username"], email)
+        user["email"] = email.strip() or None
+        st.success("Saved." if email.strip() else "Email cleared.")
 
 if current_watch:
     watched = stocks[stocks["symbol"].isin(current_watch)]
@@ -170,7 +188,13 @@ st.caption(f"Showing **{len(view)}** of {len(stocks)} stocks · "
 if view.empty:
     st.info("No stocks match your search/filter.")
 else:
-    st.markdown(_grid(view), unsafe_allow_html=True)
-    st.caption("Signals are **hidden** where the model is no better than the honest "
-               "accuracy target. Open **Stock Detail** for a company's chart, range, "
-               "accuracy, and backtest.")
+    PAGE = 24
+    n_pages = (len(view) + PAGE - 1) // PAGE
+    page = 1
+    if n_pages > 1:
+        page = int(st.number_input("Page", min_value=1, max_value=n_pages, value=1, step=1))
+    start = (page - 1) * PAGE
+    st.markdown(_grid(view.iloc[start:start + PAGE]), unsafe_allow_html=True)
+    st.caption(f"Page {page} of {n_pages} · signals are **hidden** where the model is no "
+               "better than the honest accuracy target. Open **Stock Detail** for a "
+               "company's chart, range, accuracy, and backtest.")

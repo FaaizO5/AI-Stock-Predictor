@@ -76,7 +76,6 @@ if not forecast.empty:
     t = trust_level(dir_acc, p_value)
     sig_txt = {"Buy": "🟢 Buy", "Hold": "🟡 Hold", "Sell": "🔴 Sell"}.get(frow["signal"], "—")
     c3.metric("Signal", sig_txt if t.show_signal else "🔒 hidden")
-    st.caption(f"Model trust: {t.emoji} **{t.label}** — {t.reason}")
 else:
     c2.info("No forecast yet — run `python -m src.pipeline.predict_eod`.")
 
@@ -95,7 +94,7 @@ if frow is not None and flo is not None:
         marker=dict(color=ACCENT_C, size=10, line=dict(color="white", width=1)),
         error_y=dict(type="data", symmetric=False, array=[fhi - fc], arrayminus=[fc - flo],
                      color=ACCENT_C, thickness=2, width=6),
-        name="Next-day forecast (ARIMA 80% interval)",
+        name="Next-day forecast",
         hovertemplate="%{x|%b %d}<br>forecast <b>%{y:,.2f}</b><extra></extra>"))
 fig.update_layout(**chart_layout(st, 380))
 fig.update_xaxes(rangeslider_visible=True, showspikes=True, spikethickness=1)

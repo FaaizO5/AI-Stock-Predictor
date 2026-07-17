@@ -63,6 +63,3 @@ else:
         unsafe_allow_html=True,
     )
     st.caption(f"Last updated: {quote.get('ts','—')} · source: {quote.get('source','')}")
-
-st.info("This is the only page that fetches from the network. It fetches its own live "
-        "quote (cached, auto-retrying) — no separate scheduler command needed.")
