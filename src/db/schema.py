@@ -141,7 +141,28 @@ DDL_STATEMENTS: list[str] = [
         username      TEXT NOT NULL UNIQUE,
         password_hash TEXT NOT NULL,
         role          TEXT DEFAULT 'retail',
+        email         TEXT,
         created_at    TEXT
+    )
+    """,
+    # Brute-force guard: failed-login counter + optional lockout per username.
+    """
+    CREATE TABLE IF NOT EXISTS login_attempts (
+        username     TEXT PRIMARY KEY,
+        fails        INTEGER DEFAULT 0,
+        locked_until TEXT
+    )
+    """,
+    # De-dupe sent alerts so a user is emailed a given signal at most once.
+    """
+    CREATE TABLE IF NOT EXISTS sent_alerts (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        username    TEXT NOT NULL,
+        symbol      TEXT NOT NULL,
+        target_date TEXT NOT NULL,
+        signal      TEXT,
+        sent_at     TEXT,
+        UNIQUE (username, symbol, target_date)
     )
     """,
     # Per-user watchlist (starred symbols).
@@ -180,8 +201,8 @@ DDL_STATEMENTS: list[str] = [
 
 TABLE_NAMES = [
     "symbols", "prices", "live_quotes", "news", "sentiment", "predictions",
-    "model_metrics", "backtests", "users", "watchlist", "ingestion_log",
-    "validation_rejects",
+    "model_metrics", "backtests", "users", "login_attempts", "sent_alerts",
+    "watchlist", "ingestion_log", "validation_rejects",
 ]
 
 
@@ -207,6 +228,10 @@ def _migrate(conn) -> None:
     for col in ("predicted_low", "predicted_high"):
         if col not in pcols:
             conn.execute(text(f"ALTER TABLE predictions ADD COLUMN {col} REAL"))
+
+    ucols = {row[1] for row in conn.execute(text("PRAGMA table_info(users)"))}
+    if "email" not in ucols:
+        conn.execute(text("ALTER TABLE users ADD COLUMN email TEXT"))
 
 
 def _seed_symbols(conn) -> None:

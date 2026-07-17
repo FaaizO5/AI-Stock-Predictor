@@ -208,3 +208,19 @@ evaluation:
     abs_error_tol: 0.01      # |stored abs_error - recomputed| tolerance (price units)
     pct_tol: 0.0001          # |stored predicted_pct - (predicted_close/prev_close - 1)| tolerance (fraction)
     dir_flat_tol: 0.000001   # |actual-prev|/prev below this is a flat day (float-precision tie), not a direction
+
+# Authentication hardening (NFR-5)
+auth:
+  allow_registration: true   # set false to close public sign-up
+  session_timeout_minutes: 60 # auto sign-out after this idle period
+  max_login_attempts: 5      # failed tries before a temporary lockout
+  lockout_minutes: 10        # lockout duration after too many failures
+
+# Email alerts (FR: watchlist signal notifications). SMTP host/port/from are here;
+# CREDENTIALS come from env vars SARMAYA_SMTP_USER / SARMAYA_SMTP_PASS (never commit them).
+# Leave host blank to disable email (the app degrades to in-app alerts only).
+notifications:
+  smtp:
+    host: ""                 # e.g. smtp.gmail.com
+    port: 587
+    from_addr: ""            # e.g. sarmaya-alerts@example.com

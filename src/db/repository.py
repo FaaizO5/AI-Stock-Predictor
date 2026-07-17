@@ -385,8 +385,8 @@ def read_market_overview(engine: Engine | None = None) -> pd.DataFrame:
                 text("SELECT date, close FROM prices WHERE symbol=:s ORDER BY date DESC LIMIT 1"),
                 {"s": sym}).mappings().first()
             fc = conn.execute(
-                text("SELECT predicted_close, predicted_pct, predicted_low, predicted_high, "
-                     "signal, model_name FROM predictions "
+                text("SELECT target_date, predicted_close, predicted_pct, predicted_low, "
+                     "predicted_high, signal, model_name FROM predictions "
                      "WHERE symbol=:s AND actual_close IS NULL ORDER BY target_date DESC LIMIT 1"),
                 {"s": sym}).mappings().first()
             met = conn.execute(
@@ -398,6 +398,7 @@ def read_market_overview(engine: Engine | None = None) -> pd.DataFrame:
                 "sector": s.get("sector"),
                 "last_close": last["close"] if last else None,
                 "last_date": last["date"] if last else None,
+                "target_date": fc["target_date"] if fc else None,
                 "predicted_close": fc["predicted_close"] if fc else None,
                 "predicted_pct": fc["predicted_pct"] if fc else None,
                 "predicted_low": fc["predicted_low"] if fc else None,
@@ -423,6 +424,38 @@ def read_matured_predictions(limit: int | None = None, engine: Engine | None = N
                  "actual_close, abs_error, correct_direction FROM predictions "
                  f"WHERE actual_close IS NOT NULL ORDER BY target_date DESC{lim}"),
             conn,
+        )
+
+
+# --- alerts (email de-dupe) ---------------------------------------------------
+
+def users_with_email(engine: Engine | None = None) -> list[dict[str, Any]]:
+    """Users who have set an email address (candidates for alerts)."""
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        return [dict(r) for r in conn.execute(
+            text("SELECT username, email FROM users WHERE email IS NOT NULL AND email != ''")
+        ).mappings()]
+
+
+def was_alerted(username: str, symbol: str, target_date: str,
+                engine: Engine | None = None) -> bool:
+    engine = get_ready_engine(engine)
+    with engine.connect() as conn:
+        return conn.execute(
+            text("SELECT 1 FROM sent_alerts WHERE username=:u AND symbol=:s AND target_date=:d"),
+            {"u": username, "s": symbol, "d": target_date},
+        ).first() is not None
+
+
+def record_alert(username: str, symbol: str, target_date: str, signal: str,
+                 engine: Engine | None = None) -> None:
+    engine = get_ready_engine(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text("""INSERT OR IGNORE INTO sent_alerts (username, symbol, target_date, signal, sent_at)
+                    VALUES (:u, :s, :d, :g, :t)"""),
+            {"u": username, "s": symbol, "d": target_date, "g": signal, "t": _utcnow()},
         )
 
 

@@ -79,7 +79,14 @@ python -m src.scheduler.runner
 | `python -m src.pipeline.predict_eod [--symbol S]` | Produce + log next-day forecasts & signals (FR-12) |
 | `python -m src.pipeline.backfill_actuals` | Fill matured prediction actuals (FR-12) |
 | `python -m src.pipeline.qa_predictions [--symbol S] [--json]` | QA gate: independently re-verify logged-prediction accuracy vs realized prices; exits non-zero on FAIL (FR-12) |
+| `python -m src.pipeline.load_sectors` | Populate each symbol's sector from PSX (market-page filter) |
+| `python -m src.pipeline.send_alerts` | Email watchlist Buy/Sell alerts (needs SMTP configured) |
 | `python -m src.scheduler.runner` | Background scheduler: 60s live + daily ingest (R-8) |
+
+**Auth & alerts config** (`config.yaml`): `auth` sets the failed-login lockout, idle
+session timeout, and a registration on/off switch. Email alerts need
+`notifications.smtp.host` set plus the env vars `SARMAYA_SMTP_USER` /
+`SARMAYA_SMTP_PASS` (never commit credentials); without them, alerts stay in-app only.
 
 ## Model & honest targets
 **One model per stock: ARIMA** (statsmodels), re-fit per symbol with its (p,d,q)

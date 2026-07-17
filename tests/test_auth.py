@@ -34,7 +34,7 @@ def test_register_and_authenticate(tmp_path):
     assert user_exists("alice", engine)
 
     user = authenticate("alice", "password1", engine=engine)
-    assert user == {"username": "alice", "role": "analyst"}
+    assert user == {"username": "alice", "role": "analyst", "email": None}
     assert authenticate("alice", "badpass", engine=engine) is None
 
 
